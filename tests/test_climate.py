@@ -20,12 +20,13 @@ from .test_protocol import _packet
 
 
 @asynccontextmanager
-async def house_with(hass: HomeAssistant, state: ControlState):
+async def house_with(hass: HomeAssistant, state: ControlState, extra: bytes = b""):
     """Set up the integration with one fake thermostat in the given state."""
     fake = FakeThermostat(
         _packet(Code.SCHEDULER_CONTROL_INFO, bytes([state]))
         + _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2100).to_bytes(2, "little"))
         + _packet(Code.SCHEDULER_SETPOINT_ECONOMY, (1800).to_bytes(2, "little"))
+        + extra
     )
     grid = FakeGrid(fake)
     servers = await grid.start()
@@ -96,3 +97,19 @@ async def test_schedule_period_shows_the_current_period(
 ) -> None:
     async with house_with(hass, state):
         assert hass.states.get("climate.bathroom").attributes["schedule_period"] == period
+
+
+async def test_measured_temperatures_are_rounded_to_a_tenth(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    """Hundredths are noise that would record a new state at every push."""
+    readings = _packet(Code.HEATING_TEMPERATURE_ROOM, (2147).to_bytes(2, "little")) + _packet(
+        Code.HEATING_TEMPERATURE_FLOOR, (1772).to_bytes(2, "little")
+    )
+    async with house_with(hass, ControlState.AT_HOME, readings):
+        assert hass.states.get("sensor.bathroom_room_temperature").state == "21.5"
+        assert hass.states.get("sensor.bathroom_floor_temperature").state == "17.7"
+        attributes = hass.states.get("climate.bathroom").attributes
+        assert attributes["current_temperature"] == 21.5
+        assert attributes["room_temperature"] == 21.5
+        assert attributes["floor_temperature"] == 17.7

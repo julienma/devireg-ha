@@ -45,6 +45,7 @@ def _temperature(key: str, code: Code) -> DeviRegSensorDescription:
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_fn=lambda t: t.measured(code),
     )
 
 

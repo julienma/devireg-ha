@@ -88,8 +88,8 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
-            "floor_temperature": self.thermostat.get(Code.HEATING_TEMPERATURE_FLOOR),
-            "room_temperature": self.thermostat.get(Code.HEATING_TEMPERATURE_ROOM),
+            "floor_temperature": self.thermostat.measured(Code.HEATING_TEMPERATURE_FLOOR),
+            "room_temperature": self.thermostat.measured(Code.HEATING_TEMPERATURE_ROOM),
             # Lets automations act at the start of a comfort period
             "schedule_period": self.thermostat.schedule_period,
         }

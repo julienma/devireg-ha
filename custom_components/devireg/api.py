@@ -232,12 +232,22 @@ class Thermostat:
         wizard = self.values.get(Code.SYSTEM_WIZARD_INFO)
         return wizard["output_power"] if wizard else None
 
+    def measured(self, code: Code) -> float | None:
+        """A measured temperature to a tenth of a degree.
+
+        Thermostats report hundredths; those are noise, and would record a new
+        state in Home Assistant at nearly every push. Raw values stay in
+        `values` (diagnostics).
+        """
+        value = self.values.get(code)
+        return round(value, 1) if value is not None else None
+
     @property
     def regulated_temperature(self) -> float | None:
         """The reading the thermostat regulates on, as shown on its display."""
         wizard = self.values.get(Code.SYSTEM_WIZARD_INFO)
-        room = self.values.get(Code.HEATING_TEMPERATURE_ROOM)
-        floor = self.values.get(Code.HEATING_TEMPERATURE_FLOOR)
+        room = self.measured(Code.HEATING_TEMPERATURE_ROOM)
+        floor = self.measured(Code.HEATING_TEMPERATURE_FLOOR)
         if wizard and wizard["regulation_type"] == dominion.REGULATION_FLOOR and floor is not None:
             return floor
         return room if room is not None else floor
