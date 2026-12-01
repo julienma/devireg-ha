@@ -51,6 +51,13 @@
               "away": "Vacation",
               "frost_protection": "Pause (frost protection)"
             }
+          },
+          "schedule_period": {
+            "name": "Schedule period",
+            "state": {
+              "comfort": "Comfort",
+              "economy": "Economy"
+            }
           }
         }
       }

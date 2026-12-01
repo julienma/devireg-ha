@@ -79,6 +79,15 @@ STATE_TO_MODE = {
     ControlState.AT_HOME_OVERRIDE: MODE_OVERRIDE,
 }
 
+# Period of the weekly schedule, for states that plainly follow it. In an
+# override, a pause or manual mode the thermostat does not report it.
+PERIOD_COMFORT = "comfort"
+PERIOD_ECONOMY = "economy"
+STATE_TO_PERIOD = {
+    ControlState.AT_HOME: PERIOD_COMFORT,
+    ControlState.AWAY: PERIOD_ECONOMY,
+}
+
 # Which setpoint drives the room temperature in each state
 STATE_SETPOINT = {
     ControlState.MANUAL: Code.SCHEDULER_SETPOINT_MANUAL,
@@ -206,6 +215,11 @@ class Thermostat:
     def mode(self) -> str | None:
         state = self.control_state
         return STATE_TO_MODE.get(state) if state is not None else None
+
+    @property
+    def schedule_period(self) -> str | None:
+        """comfort or economy while following the schedule, else None."""
+        return STATE_TO_PERIOD.get(self.control_state)
 
     @property
     def target_temperature(self) -> float | None:

@@ -51,6 +51,13 @@
               "away": "Vacances",
               "frost_protection": "Pause (hors-gel)"
             }
+          },
+          "schedule_period": {
+            "name": "Plage du programme",
+            "state": {
+              "comfort": "Confort",
+              "economy": "Éco"
+            }
           }
         }
       }

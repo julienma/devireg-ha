@@ -6,6 +6,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
+import pytest
+
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -77,3 +79,21 @@ async def test_turn_on_leaves_a_running_thermostat_alone(
         )
         await asyncio.sleep(0.1)
         assert _writes(fake) == []
+
+
+@pytest.mark.parametrize(
+    ("state", "period"),
+    [
+        (ControlState.AT_HOME, "comfort"),
+        (ControlState.AWAY, "economy"),
+        # Not plainly following the schedule: the thermostat does not say which period
+        (ControlState.AT_HOME_OVERRIDE, None),
+        (ControlState.PAUSE, None),
+        (ControlState.MANUAL, None),
+    ],
+)
+async def test_schedule_period_shows_the_current_period(
+    hass: HomeAssistant, socket_enabled, state: ControlState, period: str | None
+) -> None:
+    async with house_with(hass, state):
+        assert hass.states.get("climate.bathroom").attributes["schedule_period"] == period

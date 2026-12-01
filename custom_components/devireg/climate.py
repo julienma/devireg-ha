@@ -90,6 +90,8 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
         return {
             "floor_temperature": self.thermostat.get(Code.HEATING_TEMPERATURE_FLOOR),
             "room_temperature": self.thermostat.get(Code.HEATING_TEMPERATURE_ROOM),
+            # Lets automations act at the start of a comfort period
+            "schedule_period": self.thermostat.schedule_period,
         }
 
     @property
