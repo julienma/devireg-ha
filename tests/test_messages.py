@@ -70,3 +70,16 @@ async def test_only_messages_that_change_something_are_logged(socket_enabled, ca
         logged = caplog.text
         assert CLOCK_TICK.hex() not in logged
         assert reading.hex() in logged
+
+
+async def test_each_unknown_code_is_logged_once(socket_enabled, caplog) -> None:
+    """Unknown codes stay visible for protocol work, without the per-second noise."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (house, thermostat, t):
+        received = t.messages_received
+        for _ in range(3):
+            await thermostat.push(CLOCK_TICK)
+        await _wait_for_messages(t, received + 3)
+        lines = [r.getMessage() for r in caplog.records if "unknown code 29237" in r.getMessage()]
+        assert len(lines) == 1
+        assert CLOCK_TICK[4:].hex() in lines[0]  # the payload, to work out what it means

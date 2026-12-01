@@ -190,6 +190,7 @@ class Thermostat:
         self.connected = False
         self.last_error: str | None = None
         self.messages_received = 0
+        self._unknown_codes: set[int] = set()
         self._tunnel = None
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -410,10 +411,20 @@ class Thermostat:
         self._last_packet = time.monotonic()
         self.messages_received += 1
         changed = False
-        for _msg_class, code, payload in dominion.iter_packets(data):
+        for msg_class, code, payload in dominion.iter_packets(data):
             try:
                 known = Code(code)
             except ValueError:
+                if code not in self._unknown_codes:
+                    # Once per code: keeps them visible without the per-second noise
+                    self._unknown_codes.add(code)
+                    _LOGGER.debug(
+                        "Thermostat %s sent unknown code %d (class %d): %s",
+                        self.name,
+                        code,
+                        msg_class,
+                        payload.hex(),
+                    )
                 continue
             if known not in dominion.CODE_INFO or known in dominion.IGNORED:
                 # A code we only ever write, such as SCHEDULER_AWAY, or noise
