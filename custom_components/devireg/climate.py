@@ -65,6 +65,10 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
 
     _attr_name = None
     _attr_translation_key = "thermostat"
+    # Home Assistant 2026.11 reads the native_* members and warns about the
+    # plain ones unless both are provided; earlier releases only know the
+    # plain ones. Provide both until 2026.11 is the minimum.
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = list(HVAC_TO_MODE)
     _attr_preset_modes = [PRESET_NONE, *PRESET_TO_MODE]
@@ -82,8 +86,12 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
         super().__init__(coordinator, peer_id, "climate")
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.thermostat.regulated_temperature
+
+    @property
+    def current_temperature(self) -> float | None:
+        return self.native_current_temperature
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -95,8 +103,12 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
         }
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self.thermostat.target_temperature
+
+    @property
+    def target_temperature(self) -> float | None:
+        return self.native_target_temperature
 
     @property
     def hvac_mode(self) -> HVACMode | None:
