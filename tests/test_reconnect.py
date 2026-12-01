@@ -1,0 +1,110 @@
+"""Reconnection of thermostats: delays, and logging only when availability changes."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import pytest
+
+from custom_components.devireg import api
+from custom_components.devireg.api import DeviRegHouse, Room
+from custom_components.devireg.dominion import Code, ControlState
+from custom_components.devireg.sdg import generate_private_key
+
+from .fake_sdg import FakeGrid, FakeThermostat
+from .test_protocol import _packet
+
+INITIAL = _packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.AT_HOME]))
+
+
+@pytest.fixture
+def fast_reconnect(monkeypatch):
+    """Short delays, no jitter, so the timing can be measured."""
+    monkeypatch.setattr(api, "RECONNECT_MIN", 0.1)
+    monkeypatch.setattr(api, "RECONNECT_MAX", 0.4)
+    monkeypatch.setattr(api, "RECONNECT_JITTER", 0)
+    monkeypatch.setattr(api, "STARTUP_JITTER", 0)
+
+
+async def _run_house(
+    thermostat: FakeThermostat, grid: FakeGrid, calls: int, connected: bool = False
+) -> None:
+    """Run a house until the grid has seen this many calls to the thermostat.
+
+    With connected, also wait until the thermostat is connected again.
+    """
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        t = house.thermostats[thermostat.peer_id]
+        async with asyncio.timeout(5):
+            while len(grid.calls) < calls or (connected and not t.connected):
+                await asyncio.sleep(0.01)
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+def _intervals(times: list[float]) -> list[float]:
+    return [b - a for a, b in zip(times, times[1:])]
+
+
+async def test_retries_slow_down_up_to_the_cap(socket_enabled, fast_reconnect) -> None:
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    grid.refuse_calls = 100  # code 1: the thermostat is away from the grid
+    await _run_house(thermostat, grid, calls=6)
+
+    waits = _intervals(grid.call_times)
+    assert waits[0] == pytest.approx(0.1, abs=0.05)
+    assert waits[1] == pytest.approx(0.2, abs=0.05)
+    assert all(wait == pytest.approx(0.4, abs=0.05) for wait in waits[2:])
+
+
+async def test_retries_start_over_after_a_session_that_received_data(
+    socket_enabled, fast_reconnect
+) -> None:
+    """A thermostat that sends its state and then drops is retried at the shortest delay."""
+    thermostat = FakeThermostat(INITIAL)
+    thermostat.hang_up = True
+    grid = FakeGrid(thermostat)
+    await _run_house(thermostat, grid, calls=4)
+
+    assert all(wait < 0.18 for wait in _intervals(grid.call_times))
+
+
+async def test_availability_changes_are_logged_once_at_info(
+    socket_enabled, fast_reconnect, caplog
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    grid.refuse_calls = 3  # away three times, then back
+    await _run_house(thermostat, grid, calls=4, connected=True)
+
+    records = [r for r in caplog.records if r.name == "custom_components.devireg.api"]
+    assert not [r for r in records if r.levelno >= logging.WARNING]
+    info = [r.getMessage() for r in records if r.levelno == logging.INFO]
+    assert len([m for m in info if "unavailable" in m]) == 1
+    assert "code 1" in next(m for m in info if "unavailable" in m)
+    assert len([m for m in info if "available again" in m]) == 1
+
+
+async def test_silent_thermostat_reconnects_without_warnings(
+    socket_enabled, fast_reconnect, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(api, "WATCHDOG_INTERVAL", 0.02)
+    monkeypatch.setattr(api, "PING_AFTER", 0.05)
+    monkeypatch.setattr(api, "STALE_AFTER", 0.1)
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    await _run_house(thermostat, grid, calls=2)
+
+    assert not [
+        r for r in caplog.records
+        if r.name == "custom_components.devireg.api" and r.levelno >= logging.WARNING
+    ]

@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
+import random
 import time
 from typing import Any
 
@@ -20,7 +21,16 @@ from .sdg.grid import PROTOCOL_DOMINION
 
 _LOGGER = logging.getLogger(__name__)
 
-RECONNECT_DELAY = 10
+# Reconnection delay: doubles from MIN up to MAX, with jitter so thermostats
+# do not retry in lockstep. A thermostat briefly away from the grid (code 1)
+# costs one grid request per try, and in practice comes back within a minute
+# or so, hence the short cap.
+RECONNECT_MIN = 10
+RECONNECT_MAX = 30
+RECONNECT_JITTER = 0.2
+# Spread the first connections at startup
+STARTUP_JITTER = 2
+WATCHDOG_INTERVAL = 5
 PING_AFTER = 15
 STALE_AFTER = 30
 
@@ -168,6 +178,9 @@ class Thermostat:
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._last_packet = 0.0
+        self._got_data = False
+        # When the current outage started, for logging only
+        self._offline_since: float | None = None
 
     # Values
 
@@ -248,16 +261,31 @@ class Thermostat:
             self._house.notify(self)
 
     async def _run(self) -> None:
+        await asyncio.sleep(random.uniform(0, STARTUP_JITTER))
+        delay = RECONNECT_MIN
         while not self._stopping:
+            self._got_data = False
             try:
                 await self._session()
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001
                 self.last_error = f"{type(err).__name__}: {err}"
-                _LOGGER.warning("Thermostat %s offline: %s", self.name, self.last_error)
+                if self._got_data:
+                    # The session worked: this is a new outage, retry soon
+                    delay = RECONNECT_MIN
+                self._log_unavailable()
             self._close()
-            await asyncio.sleep(RECONNECT_DELAY)
+            await asyncio.sleep(delay * random.uniform(1 - RECONNECT_JITTER, 1 + RECONNECT_JITTER))
+            delay = min(delay * 2, RECONNECT_MAX)
+
+    def _log_unavailable(self) -> None:
+        """Log once per outage at info, as HA asks; every try only at debug."""
+        if self._offline_since is None:
+            self._offline_since = time.monotonic()
+            _LOGGER.info("Thermostat %s is unavailable: %s", self.name, self.last_error)
+        else:
+            _LOGGER.debug("Thermostat %s still unavailable: %s", self.name, self.last_error)
 
     async def _session(self) -> None:
         grid = await self._house.get_grid()
@@ -265,7 +293,15 @@ class Thermostat:
         self._last_packet = time.monotonic()
         self.connected = True
         self.last_error = None
-        _LOGGER.info("Connected to thermostat %s", self.name)
+        if self._offline_since is None:
+            _LOGGER.info("Connected to thermostat %s", self.name)
+        else:
+            _LOGGER.info(
+                "Thermostat %s is available again after %ds",
+                self.name,
+                time.monotonic() - self._offline_since,
+            )
+            self._offline_since = None
         self._house.notify(self)
         first = True
         watchdog = asyncio.get_running_loop().create_task(self._watchdog())
@@ -275,21 +311,30 @@ class Thermostat:
                 if first:
                     # The first message carries one garbage byte, a known quirk
                     data, first = data[1:], False
+                self._got_data = True
                 self._handle(data)
         finally:
             watchdog.cancel()
 
     async def _watchdog(self) -> None:
         while True:
-            await asyncio.sleep(5)
+            await asyncio.sleep(WATCHDOG_INTERVAL)
             idle = time.monotonic() - self._last_packet
-            if idle > STALE_AFTER and self._tunnel:
-                # Closing the tunnel ends the receive loop, which reconnects
-                _LOGGER.warning("Thermostat %s silent for %ds, reconnecting", self.name, idle)
-                self._tunnel.close()
+            tunnel = self._tunnel
+            if tunnel is None:
                 return
-            if idle > PING_AFTER and self._tunnel:
-                await self._tunnel.send(dominion.read_request(Code.HEATING_TEMPERATURE_FLOOR))
+            if idle > STALE_AFTER:
+                # Closing the tunnel ends the receive loop, which reconnects
+                _LOGGER.debug("Thermostat %s silent for %ds, reconnecting", self.name, idle)
+                tunnel.close()
+                return
+            if idle > PING_AFTER:
+                try:
+                    await tunnel.send(dominion.read_request(Code.HEATING_TEMPERATURE_FLOOR))
+                except (OSError, SDGError) as err:
+                    _LOGGER.debug("Thermostat %s ping failed: %s", self.name, err)
+                    tunnel.close()
+                    return
 
     def _handle(self, data: bytes) -> None:
         self._last_packet = time.monotonic()

@@ -24,6 +24,18 @@ from custom_components.devireg.sdg import proto
 from custom_components.devireg.sdg.tunnel import PACKET_MAGIC
 
 
+def tolerate_hang_ups(handler):
+    """A client closing mid-exchange (reconnect, test teardown) ends the handler quietly."""
+
+    async def wrapper(self, reader, writer) -> None:
+        try:
+            await handler(self, reader, writer)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            writer.close()
+
+    return wrapper
+
+
 class ServerTunnel:
     """Server side of one SDG connection."""
 
@@ -101,11 +113,14 @@ class FakeThermostat:
         self.initial = initial
         self.received: list[bytes] = []
         self.got_data = asyncio.Event()
+        # Hang up right after sending the initial state, like a flaky thermostat
+        self.hang_up = False
 
     @property
     def peer_id(self) -> str:
         return self.keypair[0].hex()
 
+    @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
         tunnel = ServerTunnel(reader, writer, self.keypair)
         frame = await tunnel.frame()
@@ -117,6 +132,9 @@ class FakeThermostat:
         await tunnel.handshake()
         assert tunnel.had_certificate is False
         await tunnel.send(b"\x00" + self.initial)  # leading garbage byte quirk
+        if self.hang_up:
+            writer.close()
+            return
         try:
             while True:
                 self.received.append(await tunnel.recv())
@@ -137,6 +155,7 @@ class FakePhone(FakeThermostat):
         self.house = house
         self.hang_ups = hang_ups
 
+    @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
         tunnel = ServerTunnel(reader, writer, self.keypair)
         frame = await tunnel.frame()
@@ -160,6 +179,7 @@ class FakeGrid:
         self.keypair = crypto_box_keypair()
         self.thermostat = thermostat
         self.calls: list[dict] = []
+        self.call_times: list[float] = []
         self.pings = 0
         self.refuse_calls = 0
         # When set, the phone calls the client back with this protocol on CALL_REMOTE
@@ -178,6 +198,7 @@ class FakeGrid:
         self._grid.close()
         self._relay.close()
 
+    @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
         tunnel = ServerTunnel(reader, writer, self.keypair)
         await tunnel.handshake()
@@ -197,6 +218,7 @@ class FakeGrid:
                     self.call_replies.append(fields)
                 elif msg_type == 10:  # CALL_REMOTE
                     self.calls.append(fields)
+                    self.call_times.append(asyncio.get_running_loop().time())
                     if self.call_back_protocol is not None:
                         caller = proto.encode([(3, proto.LENGTH, self.thermostat.peer_id)])
                         call = proto.encode(

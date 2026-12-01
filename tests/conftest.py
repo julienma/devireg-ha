@@ -18,3 +18,11 @@ def no_dns(monkeypatch):
         return []
 
     monkeypatch.setattr(grid, "_lookup", lookup)
+
+
+@pytest.fixture(autouse=True)
+def no_startup_jitter(monkeypatch):
+    """Connect thermostats at once in tests."""
+    from custom_components.devireg import api
+
+    monkeypatch.setattr(api, "STARTUP_JITTER", 0)
