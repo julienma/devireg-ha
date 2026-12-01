@@ -409,7 +409,7 @@ class Thermostat:
             raise DeviRegError(f"{self.name} is not connected")
         await self._tunnel.send(data + b"".join(dominion.read_request(code) for code in read_back))
 
-    async def set_value(self, code: Code, value: float | bool | int) -> None:
+    async def set_value(self, code: Code, value: float | bool) -> None:
         kind = dominion.CODE_INFO[code][1]
         if kind == dominion.DECIMAL:
             data = dominion.write_decimal(code, float(value))
