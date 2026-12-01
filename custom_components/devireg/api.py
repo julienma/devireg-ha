@@ -28,8 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 RECONNECT_MIN = 10
 RECONNECT_MAX = 30
 RECONNECT_JITTER = 0.2
-# Spread the first connections at startup
-STARTUP_JITTER = 2
+# First connections at startup, one thermostat after the other
+STARTUP_SPACING = 1
 WATCHDOG_INTERVAL = 5
 # Heating-time counters (energy) are not pushed: ask for them this often
 COUNTERS_INTERVAL = 300
@@ -260,8 +260,8 @@ class Thermostat:
 
     # Connection
 
-    def start(self) -> None:
-        self._task = asyncio.get_running_loop().create_task(self._run())
+    def start(self, delay: float = 0) -> None:
+        self._task = asyncio.get_running_loop().create_task(self._run(delay))
 
     async def stop(self) -> None:
         self._stopping = True
@@ -281,8 +281,8 @@ class Thermostat:
             self.connected = False
             self._house.notify(self)
 
-    async def _run(self) -> None:
-        await asyncio.sleep(random.uniform(0, STARTUP_JITTER))
+    async def _run(self, start_delay: float) -> None:
+        await asyncio.sleep(start_delay)
         delay = RECONNECT_MIN
         while not self._stopping:
             self._got_data = False
@@ -497,8 +497,8 @@ class DeviRegHouse:
             await self.get_grid()
         except (OSError, TimeoutError, SDGError) as err:
             raise CannotConnect(str(err)) from err
-        for thermostat in self.thermostats.values():
-            thermostat.start()
+        for index, thermostat in enumerate(self.thermostats.values()):
+            thermostat.start(index * STARTUP_SPACING)
 
     async def stop(self) -> None:
         await asyncio.gather(*(t.stop() for t in self.thermostats.values()))

@@ -21,8 +21,8 @@ def no_dns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_startup_jitter(monkeypatch):
+def no_startup_spacing(monkeypatch):
     """Connect thermostats at once in tests."""
     from custom_components.devireg import api
 
-    monkeypatch.setattr(api, "STARTUP_JITTER", 0)
+    monkeypatch.setattr(api, "STARTUP_SPACING", 0)

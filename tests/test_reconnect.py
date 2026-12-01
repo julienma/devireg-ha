@@ -25,7 +25,6 @@ def fast_reconnect(monkeypatch):
     monkeypatch.setattr(api, "RECONNECT_MIN", 0.1)
     monkeypatch.setattr(api, "RECONNECT_MAX", 0.4)
     monkeypatch.setattr(api, "RECONNECT_JITTER", 0)
-    monkeypatch.setattr(api, "STARTUP_JITTER", 0)
 
 
 async def _run_house(
@@ -127,3 +126,24 @@ async def test_a_thermostat_that_hangs_up_at_once_is_not_back(
     ]
     assert len([m for m in info if "unavailable" in m]) == 1
     assert not [m for m in info if "available again" in m or "Connected to" in m]
+
+
+async def test_thermostats_start_one_after_the_other(socket_enabled, monkeypatch) -> None:
+    """First connections are spaced out, not fired together."""
+    monkeypatch.setattr(api, "STARTUP_SPACING", 0.1)
+    monkeypatch.setattr(api, "RECONNECT_MIN", 10)  # only the first try of each
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    rooms = [Room(thermostat.peer_id, "Bathroom"), Room("ab" * 32, "Kitchen"), Room("cd" * 32, "Hall")]
+    house = DeviRegHouse(generate_private_key().hex(), rooms, await grid.start())
+    try:
+        await house.start()
+        async with asyncio.timeout(5):
+            while len(grid.calls) < 3:
+                await asyncio.sleep(0.01)
+    finally:
+        await house.stop()
+        await grid.stop()
+
+    waits = _intervals(grid.call_times)
+    assert all(wait == pytest.approx(0.1, abs=0.05) for wait in waits[:2])
