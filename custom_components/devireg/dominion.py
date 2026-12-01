@@ -126,8 +126,7 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.GLOBAL_HARDWAREREVISION: (MsgClass.DEVICEGLOBAL, VERSION),
     Code.GLOBAL_SOFTWAREREVISION: (MsgClass.DEVICEGLOBAL, VERSION),
     Code.WIFI_CONNECTED_STRENGTH: (MsgClass.WIFI, SHORT),
-    # MDG_CONNECTED_TO_SERVER is not decoded: thermostats flip it every few
-    # seconds whatever their real connection, and nothing uses it
+    Code.MDG_CONNECTED_TO_SERVER: (MsgClass.MDG, BOOL),
     Code.MDG_CONNECTION_COUNT: (MsgClass.MDG, BYTE),
     Code.SYSTEM_RUNTIME_INFO_RELAY_COUNT: (MsgClass.DOMINION_SYSTEM, UINT),
     Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME: (MsgClass.DOMINION_SYSTEM, UINT),
@@ -162,6 +161,10 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.LOG_ENERGY_CONSUMPTION_30DAYS: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_7DAYS: (MsgClass.DOMINION_LOGS, UINT),
 }
+
+# Pushed but not decoded: thermostats flip MDG_CONNECTED_TO_SERVER every few
+# seconds whatever their real connection, and nothing uses it
+IGNORED: frozenset[Code] = frozenset({Code.MDG_CONNECTED_TO_SERVER})
 
 HEADER_SIZE = 4
 

@@ -415,8 +415,9 @@ class Thermostat:
                 known = Code(code)
             except ValueError:
                 continue
-            if known not in dominion.CODE_INFO:
-                continue  # Known code we only ever write, such as SCHEDULER_AWAY
+            if known not in dominion.CODE_INFO or known in dominion.IGNORED:
+                # A code we only ever write, such as SCHEDULER_AWAY, or noise
+                continue
             kind = dominion.CODE_INFO[known][1]
             try:
                 value = dominion.decode_value(kind, payload)
