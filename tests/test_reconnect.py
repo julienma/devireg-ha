@@ -147,3 +147,32 @@ async def test_thermostats_start_one_after_the_other(socket_enabled, monkeypatch
 
     waits = _intervals(grid.call_times)
     assert all(wait == pytest.approx(0.1, abs=0.05) for wait in waits[:2])
+
+
+async def test_outages_are_counted_for_the_diagnostics(socket_enabled, fast_reconnect) -> None:
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    grid.refuse_calls = 2
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        t = house.thermostats[thermostat.peer_id]
+        async with asyncio.timeout(5):
+            while not t.connected:
+                await asyncio.sleep(0.01)
+
+        stats = t.connection_stats()
+        assert stats["outages"] == 1
+        assert stats["current_outage_s"] is None
+        assert 0.2 <= stats["last_outage_s"] < 2
+        assert stats["total_downtime_s"] == stats["last_outage_s"]
+        assert "code 1" in stats["last_outage_error"]
+
+        grid_stats = house.grid_stats()
+        assert grid_stats["connections"] == 1
+        assert grid_stats["server"].startswith("127.0.0.1:")
+    finally:
+        await house.stop()
+        await grid.stop()

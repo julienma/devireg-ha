@@ -173,6 +173,8 @@ async def test_setup_creates_entities(hass: HomeAssistant, socket_enabled) -> No
         diagnostics = await async_get_config_entry_diagnostics(hass, entry)
         thermostat_diag = diagnostics["thermostats"][0]
         assert thermostat_diag["connected"] is True
+        assert thermostat_diag["connection"]["outages"] == 0
+        assert diagnostics["grid"]["connections"] == 1
         assert thermostat_diag["name"] == "**REDACTED**"
         assert thermostat_diag["values"]["GLOBAL_SERIALNUMBER"] == "**REDACTED**"
         assert "10175249" not in str(diagnostics)

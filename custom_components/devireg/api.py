@@ -195,8 +195,13 @@ class Thermostat:
         self._stopping = False
         self._last_packet = 0.0
         self._got_data = False
-        # When the current outage started, for logging only
+        # When the current outage started
         self._offline_since: float | None = None
+        # Connection statistics, for the diagnostics
+        self.outages = 0
+        self._total_downtime = 0.0
+        self._last_outage: float | None = None
+        self._last_outage_error: str | None = None
 
     # Values
 
@@ -310,10 +315,25 @@ class Thermostat:
             await asyncio.sleep(delay * random.uniform(1 - RECONNECT_JITTER, 1 + RECONNECT_JITTER))
             delay = min(delay * 2, RECONNECT_MAX)
 
+    def connection_stats(self) -> dict[str, Any]:
+        """Outages since Home Assistant started, in seconds."""
+        current = (
+            time.monotonic() - self._offline_since if self._offline_since is not None else None
+        )
+        return {
+            "outages": self.outages,
+            "current_outage_s": round(current, 1) if current is not None else None,
+            "last_outage_s": round(self._last_outage, 1) if self._last_outage is not None else None,
+            "total_downtime_s": round(self._total_downtime + (current or 0), 1),
+            "last_outage_error": self._last_outage_error,
+        }
+
     def _log_unavailable(self) -> None:
         """Log once per outage at info, as HA asks; every try only at debug."""
+        self._last_outage_error = self.last_error
         if self._offline_since is None:
             self._offline_since = time.monotonic()
+            self.outages += 1
             _LOGGER.info("Thermostat %s is unavailable: %s", self.name, self.last_error)
         else:
             _LOGGER.debug("Thermostat %s still unavailable: %s", self.name, self.last_error)
@@ -345,11 +365,10 @@ class Thermostat:
         if self._offline_since is None:
             _LOGGER.info("Connected to thermostat %s", self.name)
         else:
-            _LOGGER.info(
-                "Thermostat %s is available again after %ds",
-                self.name,
-                time.monotonic() - self._offline_since,
-            )
+            outage = time.monotonic() - self._offline_since
+            self._total_downtime += outage
+            self._last_outage = outage
+            _LOGGER.info("Thermostat %s is available again after %ds", self.name, outage)
             self._offline_since = None
         self._house.notify(self)
 
@@ -499,6 +518,7 @@ class DeviRegHouse:
         self._grid: Grid | None = None
         # The grid connection attempt in progress, shared by every caller
         self._connecting: asyncio.Task[Grid] | None = None
+        self._grid_connections = 0
         self._listeners: list[Callable[[Thermostat], None]] = []
         self.thermostats = {room.peer_id: Thermostat(self, room) for room in rooms}
 
@@ -542,7 +562,17 @@ class DeviRegHouse:
         grid = Grid(self._private_key, self._servers)
         await grid.connect()
         self._grid = grid
+        self._grid_connections += 1
         return grid
+
+    def grid_stats(self) -> dict[str, Any]:
+        """Grid connections since Home Assistant started, for the diagnostics."""
+        server = self._grid.server if self.grid_connected else None
+        return {
+            "connected": self.grid_connected,
+            "server": f"{server[0]}:{server[1]}" if server else None,
+            "connections": self._grid_connections,
+        }
 
     @property
     def grid_connected(self) -> bool:

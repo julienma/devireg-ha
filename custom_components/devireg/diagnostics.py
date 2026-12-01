@@ -21,15 +21,16 @@ TO_REDACT = {
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: DeviRegConfigEntry
 ) -> dict[str, Any]:
-    """Connection state and raw values, without the private key or personal data."""
+    """Connection state, outage statistics and raw values, without secrets or personal data."""
     house = entry.runtime_data.house
     return async_redact_data({
-        "grid_connected": house.grid_connected,
+        "grid": house.grid_stats(),
         "thermostats": [
             {
                 "name": t.name,
                 "peer_id": f"{t.peer_id[:8]}…",
                 "connected": t.connected,
+                "connection": t.connection_stats(),
                 "last_error": t.last_error,
                 "messages_received": t.messages_received,
                 "values": {code.name: value for code, value in t.values.items()},
