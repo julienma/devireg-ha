@@ -2,11 +2,26 @@
   "config": {
     "step": {
       "user": {
+        "title": "Add a DEVIreg Smart house",
+        "description": "Pair with a new code from the DEVIsmart app, or reuse the identity of the Devismart MQTT add-on (no new code, no extra user in the app).",
+        "menu_options": {
+          "pair": "Pair with a code from the DEVIsmart app",
+          "import_addon": "Import from the Devismart MQTT add-on"
+        }
+      },
+      "pair": {
         "title": "Pair with DEVIreg Smart",
         "description": "In the DEVIsmart app, open Settings > Share house > Generate OTP and enter the code here. Keep the app open on that screen until pairing finishes. Home Assistant joins your house as another user, and every thermostat in the house is added.",
         "data": {
           "otp": "One-time code",
           "user_name": "Name shown in the app"
+        }
+      },
+      "import_addon": {
+        "title": "Import from the Devismart MQTT add-on",
+        "description": "Paste the content of the add-on's devi_config.json. It holds the add-on's private key: keep it secret. Stop the add-on first and keep it stopped: both use the same identity and would disconnect each other.",
+        "data": {
+          "addon_config": "Content of devi_config.json"
         }
       }
     },
@@ -15,6 +30,10 @@
       "cannot_connect": "Could not reach the Danfoss cloud relay.",
       "app_refused": "The app did not send the house. Make sure the DEVIsmart app is open on the Share house screen and try again with a new code.",
       "no_thermostats": "The shared house has no DEVIreg Smart thermostats.",
+      "invalid_json": "This is not the content of devi_config.json (invalid JSON).",
+      "invalid_key": "privateKey must be 64 hexadecimal characters.",
+      "key_mismatch": "privateKey does not match peerId. Paste the whole file again, without changes.",
+      "invalid_rooms": "Each room needs a devicePeerID of 64 hexadecimal characters.",
       "unknown": "Unexpected error"
     },
     "abort": {

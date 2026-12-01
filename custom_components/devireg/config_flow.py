@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from typing import Any
 
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 
-from .api import AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, pair
+from .api import AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, Room, pair
 from .const import (
+    CONF_ADDON_CONFIG,
     CONF_HOUSE_NAME,
     CONF_NAME,
     CONF_OTP,
@@ -24,12 +28,58 @@ from .sdg import generate_private_key, public_key
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_SCHEMA = vol.Schema(
+STEP_PAIR_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_OTP): str,
         vol.Optional(CONF_USER_NAME, default="Home Assistant"): str,
     }
 )
+STEP_IMPORT_ADDON_SCHEMA = vol.Schema(
+    {vol.Required(CONF_ADDON_CONFIG): TextSelector(TextSelectorConfig(multiline=True))}
+)
+
+_KEY = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+class InvalidAddonConfig(Exception):
+    """The pasted devi_config.json is unusable; args[0] is the error key."""
+
+
+def _parse_addon_config(text: str) -> tuple[str, str, list[Room]]:
+    """Check a devi_config.json from the Devismart MQTT add-on.
+
+    Returns (private key, house name, rooms). Only local checks: the key must
+    give the public key the add-on recorded, so a pasting mistake is caught
+    without touching the network.
+    """
+    try:
+        config = json.loads(text)
+    except ValueError:
+        raise InvalidAddonConfig("invalid_json") from None
+    if not isinstance(config, dict):
+        raise InvalidAddonConfig("invalid_json")
+
+    private_key = config.get("privateKey")
+    if not isinstance(private_key, str) or not _KEY.match(private_key):
+        raise InvalidAddonConfig("invalid_key")
+    private_key = private_key.lower()
+    peer_id = config.get("peerId")
+    if peer_id is not None and str(peer_id).lower() != public_key(bytes.fromhex(private_key)).hex():
+        raise InvalidAddonConfig("key_mismatch")
+
+    rooms_config = config.get("rooms")
+    if not isinstance(rooms_config, list):
+        raise InvalidAddonConfig("invalid_rooms")
+    rooms = []
+    for room in rooms_config:
+        device = room.get("devicePeerID") if isinstance(room, dict) else None
+        if not isinstance(device, str) or not _KEY.match(device):
+            raise InvalidAddonConfig("invalid_rooms")
+        name = room.get("name") or f"DEVIreg {room.get('serialNumber', device[:8])}"
+        rooms.append(Room(device.lower(), str(name)))
+    if not rooms:
+        raise InvalidAddonConfig("no_thermostats")
+    return private_key, config.get("houseName") or "DEVIreg", rooms
 
 
 class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -43,6 +93,11 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
         self._private_key = generate_private_key()
 
     async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="user", menu_options=["pair", "import_addon"])
+
+    async def async_step_pair(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -67,29 +122,52 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error while pairing")
                 errors["base"] = "unknown"
             else:
-                configured = {
-                    room[CONF_PEER_ID]
-                    for entry in self._async_current_entries()
-                    for room in entry.data.get(CONF_ROOMS, [])
-                }
-                if any(room.peer_id in configured for room in result.rooms):
-                    return self.async_abort(reason="already_configured")
-
-                # Each config flow creates a new key, so the key identifies this entry
-                our_id = public_key(bytes.fromhex(result.private_key)).hex()
-                await self.async_set_unique_id(our_id)
-                return self.async_create_entry(
-                    title=result.house_name,
-                    data={
-                        CONF_PRIVATE_KEY: result.private_key,
-                        CONF_HOUSE_NAME: result.house_name,
-                        CONF_ROOMS: [
-                            {CONF_PEER_ID: room.peer_id, CONF_NAME: room.name}
-                            for room in result.rooms
-                        ],
-                    },
+                return await self._create_house(
+                    result.private_key, result.house_name, result.rooms
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
+            step_id="pair", data_schema=STEP_PAIR_SCHEMA, errors=errors
+        )
+
+    async def async_step_import_addon(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reuse the key the Devismart MQTT add-on paired with: no new code needed."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                private_key, house_name, rooms = _parse_addon_config(
+                    user_input[CONF_ADDON_CONFIG]
+                )
+            except InvalidAddonConfig as err:
+                errors["base"] = err.args[0]
+            else:
+                return await self._create_house(private_key, house_name, rooms)
+
+        return self.async_show_form(
+            step_id="import_addon", data_schema=STEP_IMPORT_ADDON_SCHEMA, errors=errors
+        )
+
+    async def _create_house(
+        self, private_key: str, house_name: str, rooms: list[Room]
+    ) -> ConfigFlowResult:
+        configured = {
+            room[CONF_PEER_ID]
+            for entry in self._async_current_entries()
+            for room in entry.data.get(CONF_ROOMS, [])
+        }
+        if any(room.peer_id in configured for room in rooms):
+            return self.async_abort(reason="already_configured")
+
+        # The key identifies the entry: a new one per pairing, the add-on's on import
+        await self.async_set_unique_id(public_key(bytes.fromhex(private_key)).hex())
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=house_name,
+            data={
+                CONF_PRIVATE_KEY: private_key,
+                CONF_HOUSE_NAME: house_name,
+                CONF_ROOMS: [{CONF_PEER_ID: room.peer_id, CONF_NAME: room.name} for room in rooms],
+            },
         )

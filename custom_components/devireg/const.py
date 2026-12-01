@@ -11,6 +11,7 @@ CONF_PEER_ID: Final = "peer_id"
 CONF_NAME: Final = "name"
 CONF_OTP: Final = "otp"
 CONF_USER_NAME: Final = "user_name"
+CONF_ADDON_CONFIG: Final = "addon_config"
 
 MIN_TEMP: Final = 5.0
 MAX_TEMP: Final = 35.0

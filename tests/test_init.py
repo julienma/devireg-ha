@@ -20,10 +20,17 @@ from .fake_sdg import FakeGrid, FakeThermostat
 from .test_protocol import _packet
 
 
-async def test_config_flow_creates_house(hass: HomeAssistant) -> None:
+async def start_pairing(hass: HomeAssistant) -> dict:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "pair"}
+    )
+
+
+async def test_config_flow_creates_house(hass: HomeAssistant) -> None:
+    result = await start_pairing(hass)
     assert result["type"] is FlowResultType.FORM
 
     pairing = PairingResult(
@@ -44,9 +51,7 @@ async def test_config_flow_creates_house(hass: HomeAssistant) -> None:
 
 
 async def test_config_flow_bad_otp(hass: HomeAssistant) -> None:
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_pairing(hass)
     with patch("custom_components.devireg.config_flow.pair", side_effect=InvalidOtp):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"otp": "1", "user_name": "HA"}
@@ -58,9 +63,7 @@ async def test_config_flow_bad_otp(hass: HomeAssistant) -> None:
 async def test_config_flow_app_refused(hass: HomeAssistant) -> None:
     from custom_components.devireg.api import AppClosedConnection
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_pairing(hass)
     with patch(
         "custom_components.devireg.config_flow.pair",
         side_effect=AppClosedConnection("closed"),
@@ -76,9 +79,7 @@ async def test_config_flow_reuses_key_across_attempts(hass: HomeAssistant) -> No
     """Every attempt in one flow pairs with the same key, and the entry keeps it."""
     from custom_components.devireg.api import AppClosedConnection
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_pairing(hass)
     keys: list[bytes] = []
 
     async def fake_pair(otp, user_name, servers=None, private_key=None):

@@ -1,0 +1,157 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ajouter une maison DEVIreg Smart",
+        "description": "Associez-vous avec un nouveau code de l'app DEVIsmart, ou réutilisez l'identité de l'add-on Devismart MQTT (sans nouveau code, sans utilisateur de plus dans l'app).",
+        "menu_options": {
+          "pair": "Associer avec un code de l'app DEVIsmart",
+          "import_addon": "Importer depuis l'add-on Devismart MQTT"
+        }
+      },
+      "pair": {
+        "title": "Associer DEVIreg Smart",
+        "description": "Dans l'app DEVIsmart, ouvrez Réglages > Partager la maison > Générer un code et saisissez-le ici. Laissez l'app ouverte sur cet écran jusqu'à la fin de l'association. Home Assistant rejoint votre maison comme un autre utilisateur, et tous les thermostats de la maison sont ajoutés.",
+        "data": {
+          "otp": "Code à usage unique",
+          "user_name": "Nom affiché dans l'app"
+        }
+      },
+      "import_addon": {
+        "title": "Importer depuis l'add-on Devismart MQTT",
+        "description": "Collez le contenu du fichier devi_config.json de l'add-on. Il contient la clé privée de l'add-on : gardez-le secret. Arrêtez d'abord l'add-on et laissez-le arrêté : les deux utilisent la même identité et se déconnecteraient l'un l'autre.",
+        "data": {
+          "addon_config": "Contenu de devi_config.json"
+        }
+      }
+    },
+    "error": {
+      "invalid_otp": "Le code a été refusé ou a expiré. Générez-en un nouveau dans l'app et réessayez.",
+      "cannot_connect": "Impossible de joindre le relais cloud de Danfoss.",
+      "app_refused": "L'app n'a pas envoyé la maison. Vérifiez que l'app DEVIsmart est ouverte sur l'écran de partage de la maison et réessayez avec un nouveau code.",
+      "no_thermostats": "La maison partagée ne contient aucun thermostat DEVIreg Smart.",
+      "invalid_json": "Ce n'est pas le contenu de devi_config.json (JSON invalide).",
+      "invalid_key": "privateKey doit comporter 64 caractères hexadécimaux.",
+      "key_mismatch": "privateKey ne correspond pas à peerId. Collez à nouveau le fichier entier, sans le modifier.",
+      "invalid_rooms": "Chaque pièce doit avoir un devicePeerID de 64 caractères hexadécimaux.",
+      "unknown": "Erreur inattendue"
+    },
+    "abort": {
+      "already_configured": "Cette maison est déjà configurée."
+    }
+  },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Aucun",
+              "home": "À la maison (jusqu'à la prochaine plage)",
+              "away": "Vacances",
+              "frost_protection": "Pause (hors-gel)"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "room_temperature": {
+        "name": "Température de la pièce"
+      },
+      "floor_temperature": {
+        "name": "Température du sol"
+      },
+      "heating_time_7_days": {
+        "name": "Temps de chauffe (7 jours)"
+      },
+      "heating_time_30_days": {
+        "name": "Temps de chauffe (30 jours)"
+      },
+      "heating_time_total": {
+        "name": "Temps de chauffe (total)"
+      },
+      "wifi_signal": {
+        "name": "Signal Wi-Fi"
+      },
+      "relay_switch_count": {
+        "name": "Commutations du relais"
+      },
+      "energy_7_days": {
+        "name": "Énergie (7 jours)"
+      },
+      "energy_30_days": {
+        "name": "Énergie (30 jours)"
+      },
+      "energy_total": {
+        "name": "Énergie (total)"
+      },
+      "heater_power": {
+        "name": "Puissance du chauffage"
+      }
+    },
+    "binary_sensor": {
+      "heating": {
+        "name": "Chauffe"
+      },
+      "window_open": {
+        "name": "Fenêtre ouverte"
+      },
+      "sensor_disconnected": {
+        "name": "Sonde déconnectée"
+      },
+      "sensor_short_circuit": {
+        "name": "Sonde en court-circuit"
+      },
+      "overheat": {
+        "name": "Surchauffe"
+      },
+      "unrecoverable_error": {
+        "name": "Erreur irrécupérable"
+      }
+    },
+    "switch": {
+      "window_detection": {
+        "name": "Détection de fenêtre ouverte"
+      },
+      "forecast": {
+        "name": "Anticipation"
+      },
+      "screen_lock": {
+        "name": "Verrouillage de l'écran"
+      },
+      "min_floor_temperature_enabled": {
+        "name": "Température minimale du sol"
+      }
+    },
+    "number": {
+      "comfort_temperature": {
+        "name": "Température confort"
+      },
+      "economy_temperature": {
+        "name": "Température éco"
+      },
+      "manual_temperature": {
+        "name": "Température manuelle"
+      },
+      "away_temperature": {
+        "name": "Température vacances"
+      },
+      "frost_protection_temperature": {
+        "name": "Température hors-gel"
+      },
+      "min_floor_temperature": {
+        "name": "Température minimale du sol"
+      },
+      "max_floor_temperature": {
+        "name": "Température maximale du sol"
+      },
+      "low_temperature_warning": {
+        "name": "Alerte de température basse"
+      },
+      "display_brightness": {
+        "name": "Luminosité de l'écran"
+      }
+    }
+  }
+}
