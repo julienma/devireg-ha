@@ -38,7 +38,7 @@ STEP_IMPORT_ADDON_SCHEMA = vol.Schema(
     {vol.Required(CONF_ADDON_CONFIG): TextSelector(TextSelectorConfig(multiline=True))}
 )
 
-_KEY = re.compile(r"^[0-9a-fA-F]{64}$")
+_KEY = re.compile(r"[0-9a-fA-F]{64}")
 
 
 class InvalidAddonConfig(Exception):
@@ -60,11 +60,11 @@ def _parse_addon_config(text: str) -> tuple[str, str, list[Room]]:
         raise InvalidAddonConfig("invalid_json")
 
     private_key = config.get("privateKey")
-    if not isinstance(private_key, str) or not _KEY.match(private_key):
+    if not isinstance(private_key, str) or not _KEY.fullmatch(private_key):
         raise InvalidAddonConfig("invalid_key")
     private_key = private_key.lower()
     peer_id = config.get("peerId")
-    if peer_id is not None and str(peer_id).lower() != public_key(bytes.fromhex(private_key)).hex():
+    if str(peer_id).lower() != public_key(bytes.fromhex(private_key)).hex():
         raise InvalidAddonConfig("key_mismatch")
 
     rooms_config = config.get("rooms")
@@ -73,13 +73,13 @@ def _parse_addon_config(text: str) -> tuple[str, str, list[Room]]:
     rooms = []
     for room in rooms_config:
         device = room.get("devicePeerID") if isinstance(room, dict) else None
-        if not isinstance(device, str) or not _KEY.match(device):
+        if not isinstance(device, str) or not _KEY.fullmatch(device):
             raise InvalidAddonConfig("invalid_rooms")
         name = room.get("name") or f"DEVIreg {room.get('serialNumber', device[:8])}"
         rooms.append(Room(device.lower(), str(name)))
     if not rooms:
         raise InvalidAddonConfig("no_thermostats")
-    return private_key, config.get("houseName") or "DEVIreg", rooms
+    return private_key, str(config.get("houseName") or "DEVIreg"), rooms
 
 
 class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):

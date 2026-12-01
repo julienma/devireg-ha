@@ -214,6 +214,12 @@ class Grid:
                 future.set_exception(SDGError("Grid connection closed"))
         self._requests.clear()
 
+    async def _lost(self) -> None:
+        """Close a connection found dead, and tell the owner."""
+        await self.close()
+        if self._on_disconnect:
+            self._on_disconnect()
+
     async def _send(self, msg_type: int, body: bytes) -> None:
         if not self._tunnel:
             raise SDGError("Grid is not connected")
@@ -234,14 +240,17 @@ class Grid:
         while True:
             await asyncio.sleep(PING_INTERVAL)
             self._pong.clear()
-            await self._ping()
+            try:
+                await self._ping()
+            except (OSError, SDGError) as err:
+                _LOGGER.debug("Grid ping failed: %s", err)
+                await self._lost()
+                return
             try:
                 await asyncio.wait_for(self._pong.wait(), PONG_TIMEOUT)
             except TimeoutError:
                 _LOGGER.info("Grid server %s did not answer for %ss, closing", self._host(), PONG_TIMEOUT)
-                await self.close()
-                if self._on_disconnect:
-                    self._on_disconnect()
+                await self._lost()
                 return
 
     def _host(self) -> str:
@@ -258,9 +267,7 @@ class Grid:
             _LOGGER.debug("Grid connection lost: %s", err)
             if self._connected and not self._connected.done():
                 self._connected.set_exception(SDGError(f"Grid handshake failed: {err}"))
-            await self.close()
-            if self._on_disconnect:
-                self._on_disconnect()
+            await self._lost()
 
     async def _handle(self, data: bytes) -> None:
         if not data:
@@ -312,17 +319,11 @@ class Grid:
         self._request_id += 1
         future = asyncio.get_running_loop().create_future()
         self._requests[request_id] = future
-        await self._send(
-            msg_type, proto.encode([(1, proto.VARINT, request_id), *fields])
-        )
         try:
+            await self._send(
+                msg_type, proto.encode([(1, proto.VARINT, request_id), *fields])
+            )
             reply = await asyncio.wait_for(future, timeout)
-        except TimeoutError:
-            # Even a refusal comes back within milliseconds: no answer at all
-            # means the grid connection is dead, so do not keep reusing it.
-            _LOGGER.info("Grid server %s did not answer a request, closing", self._host())
-            await self.close()
-            raise
         finally:
             self._requests.pop(request_id, None)
 
@@ -343,11 +344,19 @@ class Grid:
 
         With verify_peer, the key the peer presents must equal peer_id.
         """
-        host, port, tunnel_id = await self._request(
-            MSG_CALL_REMOTE,
-            [(2, proto.LENGTH, peer_id.hex()), (3, proto.LENGTH, protocol)],
-            timeout,
-        )
+        try:
+            host, port, tunnel_id = await self._request(
+                MSG_CALL_REMOTE,
+                [(2, proto.LENGTH, peer_id.hex()), (3, proto.LENGTH, protocol)],
+                timeout,
+            )
+        except TimeoutError:
+            # Even a refusal comes back within milliseconds: no answer at all
+            # means the grid connection is dead, so do not keep reusing it.
+            # (Pairing is different: a wrong code also goes unanswered.)
+            _LOGGER.info("Grid server %s did not answer a call, closing", self._host())
+            await self._lost()
+            raise
         tunnel = await Tunnel.open(
             host, port, self._pk, self._sk, grid=False, tunnel_id=tunnel_id, timeout=timeout
         )

@@ -131,3 +131,16 @@ async def test_import_aborts_when_a_thermostat_is_already_configured(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_import_rejects_a_file_without_peer_id(hass: HomeAssistant) -> None:
+    config = json.loads(addon_config())
+    del config["peerId"]
+    result = await submit(hass, await start_import(hass), json.dumps(config))
+    assert result["errors"] == {"base": "key_mismatch"}
+
+
+async def test_import_rejects_a_peer_id_with_a_trailing_newline(hass: HomeAssistant) -> None:
+    rooms = [{"name": "Bathroom", "devicePeerID": "AB" * 32 + "\n"}]
+    result = await submit(hass, await start_import(hass), addon_config(rooms=rooms))
+    assert result["errors"] == {"base": "invalid_rooms"}

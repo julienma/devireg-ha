@@ -79,3 +79,36 @@ async def test_a_refused_peer_keeps_the_grid_open(socket_enabled) -> None:
     finally:
         await client.close()
         await grid.stop()
+
+
+async def test_a_failed_ping_closes_the_grid_quietly(socket_enabled, monkeypatch) -> None:
+    """A send error in the pinger must not end as 'Task exception was never retrieved'."""
+    monkeypatch.setattr(grid_module, "PING_INTERVAL", 0.05)
+    grid = FakeGrid(FakeThermostat(b""))
+    client = await _connected_client(await grid.start())
+    lost = asyncio.Event()
+    client._on_disconnect = lost.set
+
+    async def broken_ping() -> None:
+        raise ConnectionResetError("Connection lost")
+
+    monkeypatch.setattr(client, "_ping", broken_ping)
+    try:
+        await asyncio.wait_for(lost.wait(), 2)
+        assert not client.connected
+    finally:
+        await client.close()
+        await grid.stop()
+
+
+async def test_an_unanswered_pairing_request_does_not_close_the_grid(socket_enabled) -> None:
+    """A wrong code goes unanswered: pairing handles that, the grid is not dead."""
+    grid = FakeGrid(FakeThermostat(b""))
+    client = await _connected_client(await grid.start())
+    try:
+        with pytest.raises(TimeoutError):
+            await client._request(grid_module.MSG_PAIR_REMOTE, [], 0.2)
+        assert client.connected
+    finally:
+        await client.close()
+        await grid.stop()
