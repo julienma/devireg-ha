@@ -21,6 +21,10 @@ Things to know:
   on two phones and Home Assistant connects too, one of them may be refused.
 - Pairing creates a key that lives only in Home Assistant's config entry. If
   you remove the integration, pair again with a new code.
+- Coming from the Devismart MQTT add-on (ha-devi-mqtt)? Choose *Import from the
+  Devismart MQTT add-on* and paste its `devi_config.json`: Home Assistant
+  reuses the add-on's key, so no new code and no extra user in the app. Stop
+  the add-on first and keep it stopped, as both would use the same identity.
 
 ## Installation
 
@@ -30,8 +34,9 @@ Things to know:
    **HACS**), search for **DEVIreg Smart**, select **Download**, and restart
    Home Assistant.
 2. Go to Settings > Devices & services > Add integration > **DEVIreg Smart**.
-3. In the DEVIsmart app, open Settings > Share house > Generate OTP, enter the
-   code, and keep the app open until pairing finishes.
+3. Choose *Pair with a code from the DEVIsmart app*. In the app, open Settings
+   > Share house > Generate OTP, enter the code, and keep the app open until
+   pairing finishes. (Or import from the Devismart MQTT add-on, see above.)
 
 If DEVIreg Smart doesn't show up in the search, add this repository as a
 custom repository (⋮ > Custom repositories, category *Integration*), then
@@ -59,8 +64,16 @@ power, so their energy sensors stay empty.
 In Auto mode, changing the target temperature holds it until the next
 schedule period (the app's "at home" override), rather than editing the
 weekly comfort/economy setpoints. Those are available as number entities.
+Turning a thermostat on from Off resumes its weekly schedule.
+
+The climate entity's `schedule_period` attribute is `comfort` or `economy`
+while the thermostat follows its schedule, and empty otherwise (override,
+pause, manual, vacation, off). Automations can use it to act at the start of
+a comfort period.
 
 ## Development
+
+Python 3.14, like Home Assistant 2026.x:
 
 ```bash
 pip install pytest-homeassistant-custom-component PyNaCl
