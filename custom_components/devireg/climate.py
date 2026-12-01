@@ -134,6 +134,16 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self._call(self.thermostat.set_mode(HVAC_TO_MODE[hvac_mode]))
 
+    async def async_turn_on(self) -> None:
+        """Resume the weekly schedule after Off.
+
+        HA's default would pick HEAT, which is manual mode here and leaves the
+        schedule. A thermostat that is already on (schedule, manual, a pause
+        for an open window, an override) is left as it is.
+        """
+        if self.thermostat.mode == MODE_OFF:
+            await self._call(self.thermostat.set_mode(MODE_SCHEDULE))
+
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         await self._call(
             self.thermostat.set_mode(PRESET_TO_MODE.get(preset_mode, MODE_SCHEDULE))

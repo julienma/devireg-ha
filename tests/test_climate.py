@@ -1,0 +1,79 @@
+"""Climate entity behaviour inside Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.devireg import dominion
+from custom_components.devireg.const import DOMAIN
+from custom_components.devireg.dominion import Code, ControlMode, ControlState
+from custom_components.devireg.sdg import generate_private_key
+
+from .fake_sdg import FakeGrid, FakeThermostat
+from .test_protocol import _packet
+
+
+@asynccontextmanager
+async def house_with(hass: HomeAssistant, state: ControlState):
+    """Set up the integration with one fake thermostat in the given state."""
+    fake = FakeThermostat(
+        _packet(Code.SCHEDULER_CONTROL_INFO, bytes([state]))
+        + _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2100).to_bytes(2, "little"))
+        + _packet(Code.SCHEDULER_SETPOINT_ECONOMY, (1800).to_bytes(2, "little"))
+    )
+    grid = FakeGrid(fake)
+    servers = await grid.start()
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "private_key": generate_private_key().hex(),
+            "house_name": "My Flat",
+            "rooms": [{"peer_id": fake.peer_id, "name": "Bathroom"}],
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch("custom_components.devireg.sdg.grid.DANFOSS_SERVERS", servers):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        async with asyncio.timeout(5):
+            while (s := hass.states.get("climate.bathroom")) is None or s.state == "unavailable":
+                await hass.async_block_till_done()
+                await asyncio.sleep(0.02)
+        try:
+            yield fake
+        finally:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+            await grid.stop()
+
+
+def _writes(fake: FakeThermostat) -> list[bytes]:
+    """Messages that change something (reads start with 1)."""
+    return [m for m in fake.received if m[:1] == b"\x00"]
+
+
+async def test_turn_on_resumes_the_schedule_when_off(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.OFF) as fake:
+        await hass.services.async_call(
+            "climate", "turn_on", {"entity_id": "climate.bathroom"}, blocking=True
+        )
+        await fake.message_starting_with(
+            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_OFF)
+            + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_ON)
+        )
+
+
+async def test_turn_on_leaves_a_running_thermostat_alone(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    """A Pause (open window) or an override must not be cancelled by 'turn on'."""
+    async with house_with(hass, ControlState.PAUSE) as fake:
+        await hass.services.async_call(
+            "climate", "turn_on", {"entity_id": "climate.bathroom"}, blocking=True
+        )
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
