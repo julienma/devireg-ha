@@ -26,6 +26,8 @@ class DeviRegCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
         self.house = house
         self._remove_listener: Callable[[], None] | None = None
         self._device_info: dict[str, tuple] = {}
+        # Thermostat behind the update being dispatched; None updates every entity
+        self.updated_peer: str | None = None
 
     async def async_start(self) -> None:
         """Connect and start receiving pushed updates."""
@@ -41,7 +43,12 @@ class DeviRegCoordinator(DataUpdateCoordinator[dict[str, Thermostat]]):
 
     def _handle_update(self, thermostat: Thermostat) -> None:
         self._update_device(thermostat)
-        self.async_set_updated_data(self.house.thermostats)
+        # Listeners run synchronously: entities of other thermostats skip it
+        self.updated_peer = thermostat.peer_id
+        try:
+            self.async_set_updated_data(self.house.thermostats)
+        finally:
+            self.updated_peer = None
 
     def _update_device(self, thermostat: Thermostat) -> None:
         """Firmware and serial arrive after connecting; keep the registry current."""

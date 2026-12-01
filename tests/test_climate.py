@@ -20,8 +20,13 @@ from .test_protocol import _packet
 
 
 @asynccontextmanager
-async def house_with(hass: HomeAssistant, state: ControlState, extra: bytes = b""):
-    """Set up the integration with one fake thermostat in the given state."""
+async def house_with(
+    hass: HomeAssistant, state: ControlState, extra: bytes = b"", other_rooms: int = 0
+):
+    """Set up the integration with one fake thermostat in the given state.
+
+    other_rooms adds thermostats that never answer (always unavailable).
+    """
     fake = FakeThermostat(
         _packet(Code.SCHEDULER_CONTROL_INFO, bytes([state]))
         + _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2100).to_bytes(2, "little"))
@@ -29,13 +34,15 @@ async def house_with(hass: HomeAssistant, state: ControlState, extra: bytes = b"
         + extra
     )
     grid = FakeGrid(fake)
+    grid.refuse_unknown_peers = True
     servers = await grid.start()
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
             "private_key": generate_private_key().hex(),
             "house_name": "My Flat",
-            "rooms": [{"peer_id": fake.peer_id, "name": "Bathroom"}],
+            "rooms": [{"peer_id": fake.peer_id, "name": "Bathroom"}]
+            + [{"peer_id": f"{i:02x}" * 32, "name": f"Room {i}"} for i in range(other_rooms)],
         },
     )
     entry.add_to_hass(hass)
@@ -113,3 +120,19 @@ async def test_measured_temperatures_are_rounded_to_a_tenth(
         assert attributes["current_temperature"] == 21.5
         assert attributes["room_temperature"] == 21.5
         assert attributes["floor_temperature"] == 17.7
+
+
+async def test_a_push_only_updates_the_entities_of_its_thermostat(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME, other_rooms=1) as fake:
+        other = hass.states.get("climate.room_0")
+        before = other.last_reported
+
+        await fake.push(_packet(Code.HEATING_TEMPERATURE_ROOM, (2300).to_bytes(2, "little")))
+        async with asyncio.timeout(5):
+            while hass.states.get("sensor.bathroom_room_temperature").state != "23.0":
+                await hass.async_block_till_done()
+                await asyncio.sleep(0.02)
+
+        assert hass.states.get("climate.room_0").last_reported == before

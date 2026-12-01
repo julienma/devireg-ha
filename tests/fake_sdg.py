@@ -117,10 +117,16 @@ class FakeThermostat:
         self.hang_up = False
         # Hang up right after the handshake, before sending anything
         self.hang_up_at_once = False
+        self.tunnel: ServerTunnel | None = None
 
     @property
     def peer_id(self) -> str:
         return self.keypair[0].hex()
+
+    async def push(self, data: bytes) -> None:
+        """Send a message to the connected client, as a thermostat pushes changes."""
+        assert self.tunnel is not None
+        await self.tunnel.send(data)
 
     async def message_starting_with(self, prefix: bytes, timeout: float = 5) -> bytes:
         """Wait for a message from the client that starts with prefix."""
@@ -142,6 +148,7 @@ class FakeThermostat:
         tunnel.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
         await tunnel.handshake()
         assert tunnel.had_certificate is False
+        self.tunnel = tunnel
         if self.hang_up_at_once:
             writer.close()
             return
@@ -201,6 +208,8 @@ class FakeGrid:
         self.call_replies: list[dict] = []
         # When set, the grid still reads but never answers, like a half-dead connection
         self.mute = False
+        # When set, calls to any other peer than the thermostat are refused (code 1)
+        self.refuse_unknown_peers = False
 
     async def start(self) -> list[tuple[str, int]]:
         self._grid = await asyncio.start_server(self.handle, "127.0.0.1", 0)
@@ -243,7 +252,10 @@ class FakeGrid:
                             ]
                         )
                         await tunnel.send(b"\x0c" + call)
-                    if len(self.calls) <= self.refuse_calls:
+                    unknown = bytes(fields[2]).decode() != self.thermostat.peer_id
+                    if len(self.calls) <= self.refuse_calls or (
+                        self.refuse_unknown_peers and unknown
+                    ):
                         reply = proto.encode([(1, proto.VARINT, fields[1]), (2, proto.VARINT, 1)])
                         await tunnel.send(b"\x0b" + reply)
                         continue

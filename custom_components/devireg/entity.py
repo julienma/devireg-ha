@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -26,6 +27,12 @@ class DeviRegEntity(CoordinatorEntity[DeviRegCoordinator]):
             manufacturer="Danfoss",
             model="DEVIreg Smart",
         )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        # One thermostat's push must not rewrite the other thermostats' entities
+        if self.coordinator.updated_peer in (None, self._peer_id):
+            super()._handle_coordinator_update()
 
     @property
     def thermostat(self) -> Thermostat:
