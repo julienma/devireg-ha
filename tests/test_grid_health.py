@@ -138,3 +138,17 @@ async def test_thermostats_share_one_grid_connection_attempt(socket_enabled) -> 
     finally:
         await house.stop()
         server.close()
+
+
+async def test_unreachable_grid_servers_are_skipped_quickly(monkeypatch) -> None:
+    """A server that never accepts the TCP connection costs the short connect delay."""
+
+    async def never_connects(*args, **kwargs):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(grid_module, "CONNECT_TIMEOUT", 0.05)
+    monkeypatch.setattr(asyncio, "open_connection", never_connects)
+    client = Grid(generate_private_key(), [("192.0.2.1", 443), ("192.0.2.2", 443)])
+    async with asyncio.timeout(1):
+        with pytest.raises(grid_module.SDGError):
+            await client.connect()

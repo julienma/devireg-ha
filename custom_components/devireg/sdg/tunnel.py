@@ -91,10 +91,15 @@ class Tunnel:
         grid: bool,
         tunnel_id: bytes | None = None,
         timeout: float = DEFAULT_TIMEOUT,
+        connect_timeout: float | None = None,
     ) -> Tunnel:
-        """Connect, optionally request forwarding, and run the handshake."""
+        """Connect, optionally request forwarding, and run the handshake.
+
+        connect_timeout bounds the TCP connection alone (default: timeout).
+        """
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout
+            asyncio.open_connection(host, port),
+            timeout if connect_timeout is None else connect_timeout,
         )
         tunnel = cls(reader, writer, public_key, secret_key, grid=grid)
         try:

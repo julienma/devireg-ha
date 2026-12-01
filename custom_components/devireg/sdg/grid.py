@@ -37,6 +37,9 @@ DANFOSS_SERVERS: list[tuple[str, int]] = [
     ("5.179.92.182", GRID_PORT),
 ]
 DNS_TIMEOUT = 5
+# A grid server that does not even accept the TCP connection within this
+# delay is skipped; the encrypted handshake keeps the longer timeout.
+CONNECT_TIMEOUT = 5
 
 MSG_PROTOCOL_VERSION = 1
 MSG_PING = 4
@@ -171,7 +174,13 @@ class Grid:
         for host, port in servers:
             try:
                 self._tunnel = await Tunnel.open(
-                    host, port, self._pk, self._sk, grid=True, timeout=timeout
+                    host,
+                    port,
+                    self._pk,
+                    self._sk,
+                    grid=True,
+                    timeout=timeout,
+                    connect_timeout=min(CONNECT_TIMEOUT, timeout),
                 )
                 self.server = (host, port)
                 break
