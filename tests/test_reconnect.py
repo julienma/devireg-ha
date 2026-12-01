@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 
 import pytest
@@ -49,7 +50,7 @@ async def _run_house(
 
 
 def _intervals(times: list[float]) -> list[float]:
-    return [b - a for a, b in zip(times, times[1:])]
+    return [b - a for a, b in itertools.pairwise(times)]
 
 
 async def test_retries_slow_down_up_to_the_cap(socket_enabled, fast_reconnect) -> None:

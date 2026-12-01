@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from custom_components.devireg import dominion
 from custom_components.devireg.api import MODE_MANUAL, DeviRegHouse, Room
 from custom_components.devireg.dominion import Code, ControlMode, ControlState
-
 from custom_components.devireg.sdg import generate_private_key
 
 from .fake_sdg import FakeGrid, FakeThermostat
