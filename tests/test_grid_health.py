@@ -112,3 +112,29 @@ async def test_an_unanswered_pairing_request_does_not_close_the_grid(socket_enab
     finally:
         await client.close()
         await grid.stop()
+
+
+async def test_thermostats_share_one_grid_connection_attempt(socket_enabled) -> None:
+    """When the grid is unreachable, waiting thermostats share the failed attempt."""
+    from custom_components.devireg.api import DeviRegHouse
+
+    connections = 0
+
+    async def hang_up(reader, writer) -> None:
+        nonlocal connections
+        connections += 1
+        await asyncio.sleep(0.1)  # long enough for every caller to be waiting
+        writer.close()
+
+    server = await asyncio.start_server(hang_up, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    house = DeviRegHouse(generate_private_key().hex(), [], [("127.0.0.1", port)])
+    try:
+        results = await asyncio.gather(
+            *(house.get_grid() for _ in range(3)), return_exceptions=True
+        )
+        assert all(isinstance(result, Exception) for result in results)
+        assert connections == 1
+    finally:
+        await house.stop()
+        server.close()

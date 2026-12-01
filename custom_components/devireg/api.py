@@ -487,7 +487,8 @@ class DeviRegHouse:
         self._private_key = bytes.fromhex(private_key)
         self._servers = servers
         self._grid: Grid | None = None
-        self._grid_lock = asyncio.Lock()
+        # The grid connection attempt in progress, shared by every caller
+        self._connecting: asyncio.Task[Grid] | None = None
         self._listeners: list[Callable[[Thermostat], None]] = []
         self.thermostats = {room.peer_id: Thermostat(self, room) for room in rooms}
 
@@ -502,17 +503,36 @@ class DeviRegHouse:
 
     async def stop(self) -> None:
         await asyncio.gather(*(t.stop() for t in self.thermostats.values()))
+        if self._connecting and not self._connecting.done():
+            self._connecting.cancel()
         if self._grid:
             await self._grid.close()
             self._grid = None
 
     async def get_grid(self) -> Grid:
-        async with self._grid_lock:
-            if self._grid is None or not self._grid.connected:
-                grid = Grid(self._private_key, self._servers)
-                await grid.connect()
-                self._grid = grid
+        """The live grid connection, opening one if needed.
+
+        Thermostats asking while a connection attempt runs wait for that same
+        attempt and share its result. When the grid is unreachable they all
+        get the error at once and go back to their own retry delay, instead
+        of each sweeping every server in turn.
+        """
+        if self._grid is not None and self._grid.connected:
             return self._grid
+        if self._connecting is None or self._connecting.done():
+            self._connecting = asyncio.get_running_loop().create_task(self._connect_grid())
+            # Its error is read even if every caller was cancelled meanwhile
+            self._connecting.add_done_callback(
+                lambda task: task.cancelled() or task.exception()
+            )
+        # A caller being cancelled (thermostat stopping) must not cancel the others' attempt
+        return await asyncio.shield(self._connecting)
+
+    async def _connect_grid(self) -> Grid:
+        grid = Grid(self._private_key, self._servers)
+        await grid.connect()
+        self._grid = grid
+        return grid
 
     @property
     def grid_connected(self) -> bool:
