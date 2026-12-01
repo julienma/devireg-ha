@@ -381,19 +381,25 @@ class Thermostat:
 
     # Commands
 
-    async def _send(self, data: bytes) -> None:
+    async def _send(self, data: bytes, read_back: tuple[Code, ...] = ()) -> None:
+        """Send a command, asking in the same message for the values it changed.
+
+        The answers update the entities with what the thermostat accepted,
+        instead of waiting for it to push them.
+        """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")
-        await self._tunnel.send(data)
+        await self._tunnel.send(data + b"".join(dominion.read_request(code) for code in read_back))
 
     async def set_value(self, code: Code, value: float | bool | int) -> None:
         kind = dominion.CODE_INFO[code][1]
         if kind == dominion.DECIMAL:
-            await self._send(dominion.write_decimal(code, float(value)))
+            data = dominion.write_decimal(code, float(value))
         elif kind == dominion.BOOL:
-            await self._send(dominion.write_bool(code, bool(value)))
+            data = dominion.write_bool(code, bool(value))
         else:
-            await self._send(dominion.write_byte(code, int(value)))
+            data = dominion.write_byte(code, int(value))
+        await self._send(data, (code,))
 
     async def set_target_temperature(self, temperature: float) -> None:
         """Change the setpoint used by the current mode."""
@@ -405,11 +411,14 @@ class Thermostat:
             # do what the app does: hold this temperature until the next period.
             await self._send(
                 dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature)
-                + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
+                + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON),
+                (Code.SCHEDULER_SETPOINT_TEMPORARY, Code.SCHEDULER_CONTROL_INFO),
             )
             return
         code = STATE_SETPOINT.get(state, Code.SCHEDULER_SETPOINT_MANUAL)
-        await self._send(dominion.write_decimal(code, temperature))
+        await self._send(
+            dominion.write_decimal(code, temperature), (code, Code.SCHEDULER_CONTROL_INFO)
+        )
 
     async def set_mode(self, mode: str) -> None:
         """Switch control mode, cancelling 'special' modes first like the app does."""
@@ -445,7 +454,7 @@ class Thermostat:
             out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_ON)
         else:
             raise ValueError(mode)
-        await self._send(out)
+        await self._send(out, (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED))
 
 
 class DeviRegHouse:
