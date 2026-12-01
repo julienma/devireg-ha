@@ -54,6 +54,8 @@ MSG_PAIRING_RESULT = 5
 
 PROTOCOL_VERSION_MAGIC = 0xF09D8CA8
 PING_INTERVAL = 30
+# A grid that does not answer a ping within this delay is considered dead
+PONG_TIMEOUT = 20
 MIN_OTP_LENGTH = 7
 
 PROTOCOL_DOMINION = "dominion-1.0"
@@ -146,6 +148,8 @@ class Grid:
         self._ping_delay: int | None = None
         self._last_ping = 0.0
         self._connected: asyncio.Future[None] | None = None
+        self._pong = asyncio.Event()
+        self.server: tuple[str, int] | None = None
         # Calls other peers made to us, as (peer ID, protocol)
         self.incoming_calls: list[tuple[str, str]] = []
         # Why each attempt of the last fetch_house_config failed
@@ -169,6 +173,7 @@ class Grid:
                 self._tunnel = await Tunnel.open(
                     host, port, self._pk, self._sk, grid=True, timeout=timeout
                 )
+                self.server = (host, port)
                 break
             except (OSError, TimeoutError, SDGError) as err:
                 _LOGGER.debug("Grid server %s:%s failed: %s", host, port, err)
@@ -194,6 +199,7 @@ class Grid:
             await self.close()
             raise
         self._tasks.append(loop.create_task(self._pinger()))
+        _LOGGER.info("Connected to grid server %s", self._host())
 
     async def close(self) -> None:
         for task in self._tasks:
@@ -222,9 +228,24 @@ class Grid:
         await self._send(MSG_PING, proto.encode(fields))
 
     async def _pinger(self) -> None:
+        # A half-open TCP connection (router restart…) never errors on its
+        # own; a missing pong is the only sign, so close and let the next
+        # user of the grid open a new connection.
         while True:
             await asyncio.sleep(PING_INTERVAL)
+            self._pong.clear()
             await self._ping()
+            try:
+                await asyncio.wait_for(self._pong.wait(), PONG_TIMEOUT)
+            except TimeoutError:
+                _LOGGER.info("Grid server %s did not answer for %ss, closing", self._host(), PONG_TIMEOUT)
+                await self.close()
+                if self._on_disconnect:
+                    self._on_disconnect()
+                return
+
+    def _host(self) -> str:
+        return f"{self.server[0]}:{self.server[1]}" if self.server else "?"
 
     async def _reader(self) -> None:
         assert self._tunnel
@@ -254,6 +275,7 @@ class Grid:
                 raise ProtocolError(f"Unsupported grid protocol {fields}")
             await self._ping()
         elif msg_type == MSG_PONG:
+            self._pong.set()
             if proto.decode(body).get(1) == self._ping_seq - 1:
                 self._ping_delay = int((time.monotonic() - self._last_ping) * 1000)
             if self._connected and not self._connected.done():
@@ -295,6 +317,12 @@ class Grid:
         )
         try:
             reply = await asyncio.wait_for(future, timeout)
+        except TimeoutError:
+            # Even a refusal comes back within milliseconds: no answer at all
+            # means the grid connection is dead, so do not keep reusing it.
+            _LOGGER.info("Grid server %s did not answer a request, closing", self._host())
+            await self.close()
+            raise
         finally:
             self._requests.pop(request_id, None)
 

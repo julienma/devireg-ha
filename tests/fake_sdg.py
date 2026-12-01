@@ -165,6 +165,8 @@ class FakeGrid:
         # When set, the phone calls the client back with this protocol on CALL_REMOTE
         self.call_back_protocol: str | None = None
         self.call_replies: list[dict] = []
+        # When set, the grid still reads but never answers, like a half-dead connection
+        self.mute = False
 
     async def start(self) -> list[tuple[str, int]]:
         self._grid = await asyncio.start_server(self.handle, "127.0.0.1", 0)
@@ -183,6 +185,8 @@ class FakeGrid:
         try:
             while True:
                 data = await tunnel.recv()
+                if self.mute:
+                    continue
                 msg_type, fields = data[0], proto.decode(data[1:])
                 if msg_type == 1:  # PROTOCOL_VERSION
                     await tunnel.send(data)
