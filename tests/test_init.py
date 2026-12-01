@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.devireg import dominion
 from custom_components.devireg.api import InvalidOtp, PairingResult, Room
 from custom_components.devireg.const import DOMAIN
 from custom_components.devireg.dominion import Code, ControlState
@@ -184,12 +185,10 @@ async def test_setup_creates_entities(hass: HomeAssistant, socket_enabled) -> No
             {"entity_id": "climate.bathroom", "temperature": 23},
             blocking=True,
         )
-        await asyncio.wait_for(thermostat.got_data.wait(), 5)
+        await thermostat.message_starting_with(
+            dominion.write_decimal(Code.SCHEDULER_SETPOINT_MANUAL, 23)
+        )
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
     await grid.stop()
-
-    from custom_components.devireg import dominion
-
-    assert thermostat.received[0] == dominion.write_decimal(Code.SCHEDULER_SETPOINT_MANUAL, 23)

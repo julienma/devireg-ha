@@ -31,6 +31,13 @@ RECONNECT_JITTER = 0.2
 # Spread the first connections at startup
 STARTUP_JITTER = 2
 WATCHDOG_INTERVAL = 5
+# Heating-time counters (energy) are not pushed: ask for them this often
+COUNTERS_INTERVAL = 300
+COUNTERS = (
+    Code.LOG_ENERGY_CONSUMPTION_7DAYS,
+    Code.LOG_ENERGY_CONSUMPTION_30DAYS,
+    Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME,
+)
 PING_AFTER = 15
 STALE_AFTER = 30
 
@@ -304,7 +311,8 @@ class Thermostat:
             self._offline_since = None
         self._house.notify(self)
         first = True
-        watchdog = asyncio.get_running_loop().create_task(self._watchdog())
+        loop = asyncio.get_running_loop()
+        helpers = [loop.create_task(self._watchdog()), loop.create_task(self._poll_counters())]
         try:
             while True:
                 data = await self._tunnel.recv()
@@ -314,7 +322,18 @@ class Thermostat:
                 self._got_data = True
                 self._handle(data)
         finally:
-            watchdog.cancel()
+            for task in helpers:
+                task.cancel()
+
+    async def _poll_counters(self) -> None:
+        while (tunnel := self._tunnel) is not None:
+            try:
+                await tunnel.send(b"".join(dominion.read_request(code) for code in COUNTERS))
+            except (OSError, SDGError) as err:
+                # The receive loop notices the broken tunnel and reconnects
+                _LOGGER.debug("Thermostat %s counter request failed: %s", self.name, err)
+                return
+            await asyncio.sleep(COUNTERS_INTERVAL)
 
     async def _watchdog(self) -> None:
         while True:

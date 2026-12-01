@@ -120,6 +120,15 @@ class FakeThermostat:
     def peer_id(self) -> str:
         return self.keypair[0].hex()
 
+    async def message_starting_with(self, prefix: bytes, timeout: float = 5) -> bytes:
+        """Wait for a message from the client that starts with prefix."""
+        async with asyncio.timeout(timeout):
+            while True:
+                for message in self.received:
+                    if message.startswith(prefix):
+                        return message
+                await asyncio.sleep(0.01)
+
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
         tunnel = ServerTunnel(reader, writer, self.keypair)
