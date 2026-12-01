@@ -409,7 +409,6 @@ class Thermostat:
     def _handle(self, data: bytes) -> None:
         self._last_packet = time.monotonic()
         self.messages_received += 1
-        _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
         changed = False
         for _msg_class, code, payload in dominion.iter_packets(data):
             try:
@@ -428,6 +427,9 @@ class Thermostat:
                 self.values[known] = value
                 changed = True
         if changed:
+            # Thermostats also push their clock and other unknown codes every
+            # second; only log messages that changed something
+            _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
             self._house.notify(self)
 
     # Commands

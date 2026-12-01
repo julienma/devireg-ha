@@ -126,7 +126,8 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.GLOBAL_HARDWAREREVISION: (MsgClass.DEVICEGLOBAL, VERSION),
     Code.GLOBAL_SOFTWAREREVISION: (MsgClass.DEVICEGLOBAL, VERSION),
     Code.WIFI_CONNECTED_STRENGTH: (MsgClass.WIFI, SHORT),
-    Code.MDG_CONNECTED_TO_SERVER: (MsgClass.MDG, BOOL),
+    # MDG_CONNECTED_TO_SERVER is not decoded: thermostats flip it every few
+    # seconds whatever their real connection, and nothing uses it
     Code.MDG_CONNECTION_COUNT: (MsgClass.MDG, BYTE),
     Code.SYSTEM_RUNTIME_INFO_RELAY_COUNT: (MsgClass.DOMINION_SYSTEM, UINT),
     Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME: (MsgClass.DOMINION_SYSTEM, UINT),
