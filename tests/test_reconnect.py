@@ -109,3 +109,21 @@ async def test_silent_thermostat_reconnects_without_warnings(
         r for r in caplog.records
         if r.name == "custom_components.devireg.api" and r.levelno >= logging.WARNING
     ]
+
+
+async def test_a_thermostat_that_hangs_up_at_once_is_not_back(
+    socket_enabled, fast_reconnect, caplog
+) -> None:
+    """An open tunnel without data is not a thermostat coming back: no log churn."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    thermostat = FakeThermostat(INITIAL)
+    thermostat.hang_up_at_once = True
+    grid = FakeGrid(thermostat)
+    await _run_house(thermostat, grid, calls=4)
+
+    info = [
+        r.getMessage() for r in caplog.records
+        if r.name == "custom_components.devireg.api" and r.levelno == logging.INFO
+    ]
+    assert len([m for m in info if "unavailable" in m]) == 1
+    assert not [m for m in info if "available again" in m or "Connected to" in m]

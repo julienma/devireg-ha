@@ -115,6 +115,8 @@ class FakeThermostat:
         self.got_data = asyncio.Event()
         # Hang up right after sending the initial state, like a flaky thermostat
         self.hang_up = False
+        # Hang up right after the handshake, before sending anything
+        self.hang_up_at_once = False
 
     @property
     def peer_id(self) -> str:
@@ -140,6 +142,9 @@ class FakeThermostat:
         tunnel.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
         await tunnel.handshake()
         assert tunnel.had_certificate is False
+        if self.hang_up_at_once:
+            writer.close()
+            return
         await tunnel.send(b"\x00" + self.initial)  # leading garbage byte quirk
         if self.hang_up:
             writer.close()

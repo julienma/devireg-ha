@@ -312,6 +312,24 @@ class Thermostat:
         grid = await self._house.get_grid()
         self._tunnel = await grid.connect_to_peer(bytes.fromhex(self.peer_id), PROTOCOL_DOMINION)
         self._last_packet = time.monotonic()
+        loop = asyncio.get_running_loop()
+        helpers = [loop.create_task(self._watchdog()), loop.create_task(self._poll_counters())]
+        try:
+            while True:
+                data = await self._tunnel.recv()
+                if not self._got_data:
+                    # The first message carries one garbage byte, a known quirk
+                    data = data[1:]
+                    self._got_data = True
+                    # Back only once it talks: a tunnel the thermostat closes
+                    # at once is not a thermostat coming back
+                    self._mark_connected()
+                self._handle(data)
+        finally:
+            for task in helpers:
+                task.cancel()
+
+    def _mark_connected(self) -> None:
         self.connected = True
         self.last_error = None
         if self._offline_since is None:
@@ -324,20 +342,6 @@ class Thermostat:
             )
             self._offline_since = None
         self._house.notify(self)
-        first = True
-        loop = asyncio.get_running_loop()
-        helpers = [loop.create_task(self._watchdog()), loop.create_task(self._poll_counters())]
-        try:
-            while True:
-                data = await self._tunnel.recv()
-                if first:
-                    # The first message carries one garbage byte, a known quirk
-                    data, first = data[1:], False
-                self._got_data = True
-                self._handle(data)
-        finally:
-            for task in helpers:
-                task.cancel()
 
     async def _poll_counters(self) -> None:
         while (tunnel := self._tunnel) is not None:
