@@ -198,7 +198,7 @@ class Thermostat:
         # When the current outage started
         self._offline_since: float | None = None
         # Connection statistics, for the diagnostics
-        self.outages = 0
+        self._outages = 0
         self._total_downtime = 0.0
         self._last_outage: float | None = None
         self._last_outage_error: str | None = None
@@ -245,7 +245,11 @@ class Thermostat:
         `values` (diagnostics).
         """
         value = self.values.get(code)
-        return round(value, 1) if value is not None else None
+        if value is None:
+            return None
+        # Half up on the reported hundredths: round() on floats breaks ties
+        # unevenly (21.45 -> 21.4 but 21.35 -> 21.4)
+        return (round(value * 100) + 5) // 10 / 10
 
     @property
     def regulated_temperature(self) -> float | None:
@@ -321,7 +325,7 @@ class Thermostat:
             time.monotonic() - self._offline_since if self._offline_since is not None else None
         )
         return {
-            "outages": self.outages,
+            "outages": self._outages,
             "current_outage_s": round(current, 1) if current is not None else None,
             "last_outage_s": round(self._last_outage, 1) if self._last_outage is not None else None,
             "total_downtime_s": round(self._total_downtime + (current or 0), 1),
@@ -333,7 +337,7 @@ class Thermostat:
         self._last_outage_error = self.last_error
         if self._offline_since is None:
             self._offline_since = time.monotonic()
-            self.outages += 1
+            self._outages += 1
             _LOGGER.info("Thermostat %s is unavailable: %s", self.name, self.last_error)
         else:
             _LOGGER.debug("Thermostat %s still unavailable: %s", self.name, self.last_error)
@@ -528,6 +532,10 @@ class DeviRegHouse:
             await self.get_grid()
         except (OSError, TimeoutError, SDGError) as err:
             raise CannotConnect(str(err)) from err
+        except asyncio.CancelledError:
+            # Setup gave up: the shielded attempt must not leave a grid open behind
+            await self.stop()
+            raise
         for index, thermostat in enumerate(self.thermostats.values()):
             thermostat.start(index * STARTUP_SPACING)
 
@@ -535,6 +543,8 @@ class DeviRegHouse:
         await asyncio.gather(*(t.stop() for t in self.thermostats.values()))
         if self._connecting and not self._connecting.done():
             self._connecting.cancel()
+            # Let it close its half-open connection (or finish) before closing the grid
+            await asyncio.wait([self._connecting])
         if self._grid:
             await self._grid.close()
             self._grid = None

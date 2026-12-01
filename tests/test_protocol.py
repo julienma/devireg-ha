@@ -242,3 +242,14 @@ async def test_pair_reports_app_closing_the_connection(socket_enabled, monkeypat
         assert request["chunkedMessage"] is True
     finally:
         await grid.stop()
+
+
+@pytest.mark.parametrize(
+    ("hundredths", "shown"),
+    [(2147, 21.5), (1772, 17.7), (2145, 21.5), (2135, 21.4), (2005, 20.1), (-235, -2.3)],
+)
+def test_measured_temperatures_round_half_up(hundredths: int, shown: float) -> None:
+    house = DeviRegHouse(generate_private_key().hex(), [Room("ab" * 32, "Bathroom")])
+    thermostat = house.thermostats["ab" * 32]
+    thermostat.values[Code.HEATING_TEMPERATURE_ROOM] = hundredths / 100
+    assert thermostat.measured(Code.HEATING_TEMPERATURE_ROOM) == shown
