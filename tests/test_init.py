@@ -160,7 +160,9 @@ async def test_setup_creates_entities(hass: HomeAssistant, socket_enabled) -> No
 
         from homeassistant.helpers import device_registry as dr
 
-        device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, thermostat.peer_id)})
+        device = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, thermostat.peer_id), entry.entry_id
+        )
         assert device.sw_version == "1.127"
         assert device.serial_number == "10175249"
 
