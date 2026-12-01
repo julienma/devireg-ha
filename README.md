@@ -66,6 +66,10 @@ schedule period (the app's "at home" override), rather than editing the
 weekly comfort/economy setpoints. Those are available as number entities.
 Turning a thermostat on from Off resumes its weekly schedule.
 
+Measured temperatures are shown to a tenth of a degree (thermostats report
+hundredths, which are noise). The diagnostics download includes, per
+thermostat, the number and duration of outages since Home Assistant started.
+
 The climate entity's `schedule_period` attribute is `comfort` or `economy`
 while the thermostat follows its schedule, and empty otherwise (override,
 pause, manual, vacation, off). Automations can use it to act at the start of
