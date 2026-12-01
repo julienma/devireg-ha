@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import random
+import socket
 import time
 from typing import Any
 
@@ -21,12 +22,21 @@ from .tunnel import DEFAULT_TIMEOUT, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MI
 
 _LOGGER = logging.getLogger(__name__)
 
+# The grid servers the thermostats use, as of 2026-11. The DNS name below is
+# the source of truth; this list is the fallback when it cannot be resolved.
+GRID_HOSTNAME = "mdg-danfoss.hosted.trifork.com"
+GRID_PORT = 443
 DANFOSS_SERVERS: list[tuple[str, int]] = [
-    ("77.66.11.90", 443),
-    ("77.66.11.92", 443),
-    ("5.179.92.180", 443),
-    ("5.179.92.182", 443),
+    ("77.66.11.90", GRID_PORT),
+    ("77.66.11.92", GRID_PORT),
+    ("77.66.7.41", GRID_PORT),
+    ("77.66.7.42", GRID_PORT),
+    ("5.179.92.171", GRID_PORT),
+    ("5.179.92.172", GRID_PORT),
+    ("5.179.92.180", GRID_PORT),
+    ("5.179.92.182", GRID_PORT),
 ]
+DNS_TIMEOUT = 5
 
 MSG_PROTOCOL_VERSION = 1
 MSG_PING = 4
@@ -52,6 +62,35 @@ PROTOCOL_CONFIGURATION = "dominion-configuration-1.0"
 # Waits between attempts to fetch the house from the phone. Right after
 # pairing the relay or the app often turns the first call down.
 CONFIG_RETRY_DELAYS = (1, 2, 3, 4)
+
+
+# Servers found by DNS that are not built in, already logged once
+_reported_servers: set[str] = set()
+
+
+async def _lookup(hostname: str) -> list[str]:
+    """IPv4 addresses of a host name, without blocking the event loop."""
+    infos = await asyncio.get_running_loop().getaddrinfo(
+        hostname, GRID_PORT, family=socket.AF_INET, type=socket.SOCK_STREAM
+    )
+    return [info[4][0] for info in infos]
+
+
+async def resolve_servers() -> list[tuple[str, int]]:
+    """The built-in grid servers, plus any new ones the grid's DNS name returns."""
+    servers = list(DANFOSS_SERVERS)
+    try:
+        addresses = await asyncio.wait_for(_lookup(GRID_HOSTNAME), DNS_TIMEOUT)
+    except (OSError, TimeoutError) as err:
+        _LOGGER.debug("DNS lookup of %s failed (%s), using the built-in servers", GRID_HOSTNAME, err)
+        return servers
+    for address in addresses:
+        if (address, GRID_PORT) not in servers:
+            servers.append((address, GRID_PORT))
+            if address not in _reported_servers:
+                _reported_servers.add(address)
+                _LOGGER.info("%s returned a new grid server: %s", GRID_HOSTNAME, address)
+    return servers
 
 
 def generate_private_key() -> bytes:
@@ -96,7 +135,8 @@ class Grid:
     ) -> None:
         self._sk = private_key
         self._pk = public_key(private_key)
-        self._servers = servers or DANFOSS_SERVERS
+        # None: built-in servers plus DNS, looked up at each connection
+        self._servers = servers
         self._on_disconnect = on_disconnect
         self._tunnel: Tunnel | None = None
         self._tasks: list[asyncio.Task] = []
@@ -121,7 +161,7 @@ class Grid:
 
     async def connect(self, timeout: float = DEFAULT_TIMEOUT) -> None:
         """Connect to one of the grid servers, trying them in random order."""
-        servers = list(self._servers)
+        servers = list(self._servers) if self._servers else await resolve_servers()
         random.shuffle(servers)
         last_error: Exception | None = None
         for host, port in servers:
