@@ -89,6 +89,7 @@ pip install pytest-homeassistant-custom-component PyNaCl
 pytest
 ```
 
+The protocol is described in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 `custom_components/devireg/sdg/` is the SecureDeviceGrid client,
 `dominion.py` the thermostat message format, `api.py` the house/thermostat
 model, and the rest is Home Assistant glue.
