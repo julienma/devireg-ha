@@ -41,7 +41,7 @@ async def test_clock_ticks_measure_drift_without_updating_entities(socket_enable
 
 async def test_a_wrong_clock_is_reported_once(socket_enabled, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
-    async with _connected_house() as (house, thermostat, t):
+    async with _connected_house() as (_house, thermostat, t):
         received = t.messages_received
         for _ in range(3):
             await thermostat.push(_tick(datetime.now(UTC) - timedelta(minutes=10)))

@@ -65,7 +65,7 @@ async def test_noise_does_not_notify(socket_enabled) -> None:
 
 async def test_only_messages_that_change_something_are_logged(socket_enabled, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
-    async with _connected_house() as (house, thermostat, t):
+    async with _connected_house() as (_house, thermostat, t):
         received = t.messages_received
         reading = _packet(Code.HEATING_TEMPERATURE_ROOM, (2150).to_bytes(2, "little"))
         await thermostat.push(CLOCK_TICK)
@@ -79,7 +79,7 @@ async def test_only_messages_that_change_something_are_logged(socket_enabled, ca
 async def test_each_unknown_code_is_logged_once(socket_enabled, caplog) -> None:
     """Unknown codes stay visible for protocol work, without the per-second noise."""
     caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
-    async with _connected_house() as (house, thermostat, t):
+    async with _connected_house() as (_house, thermostat, t):
         received = t.messages_received
         for _ in range(3):
             await thermostat.push(MYSTERY)
@@ -91,7 +91,7 @@ async def test_each_unknown_code_is_logged_once(socket_enabled, caplog) -> None:
 
 async def test_named_codes_we_do_not_use_are_logged_once_by_name(socket_enabled, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
-    async with _connected_house() as (house, thermostat, t):
+    async with _connected_house() as (_house, thermostat, t):
         received = t.messages_received
         for _ in range(3):
             await thermostat.push(RUNTIME_STATS)
