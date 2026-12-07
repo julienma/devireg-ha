@@ -104,8 +104,8 @@ async def test_house_end_to_end(socket_enabled) -> None:
 
         await t.set_target_temperature(24)
         await thermostat.message_starting_with(
-            dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 24)
-            + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, 6)
+            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, 6)
+            + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 24)
         )
     finally:
         await house.stop()

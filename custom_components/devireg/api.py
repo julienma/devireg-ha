@@ -538,11 +538,15 @@ class Thermostat:
         if state is ControlState.OFF:
             raise DeviRegError("Cannot set a temperature while the thermostat is off")
         if state in (ControlState.AT_HOME, ControlState.AWAY):
-            # Changing a schedule setpoint would alter every scheduled day, so
-            # do what the app does: hold this temperature until the next period.
+            # Hold this temperature until the next period (an override), rather
+            # than change the period's setpoint for every day as the app does.
+            # Override first, then its setpoint, the order the app uses for its
+            # own overrides: the other way round, the thermostat's screen shows
+            # the period setpoint and saves it as the override as soon as
+            # someone looks at the setpoint on the thermostat.
             await self._send(
-                dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature)
-                + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON),
+                dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
+                + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature),
                 (Code.SCHEDULER_SETPOINT_TEMPORARY, Code.SCHEDULER_CONTROL_INFO),
             )
             return
@@ -560,6 +564,7 @@ class Thermostat:
             return
 
         out = b""
+        read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if state is ControlState.VACATION:
             out += dominion.write_away_cleared()
             out += dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, False)
@@ -576,6 +581,12 @@ class Thermostat:
             out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_ON)
         elif mode == MODE_OVERRIDE:
             out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
+            # Rewrite the override setpoint after the mode, or the thermostat's
+            # screen keeps showing the period setpoint (see set_target_temperature)
+            temporary = self.values.get(Code.SCHEDULER_SETPOINT_TEMPORARY)
+            if temporary is not None:
+                out += dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temporary)
+                read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
         elif mode == MODE_VACATION:
             out += dominion.write_away_cleared()
             out += dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, True)
@@ -585,7 +596,7 @@ class Thermostat:
             out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_ON)
         else:
             raise ValueError(mode)
-        await self._send(out, (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED))
+        await self._send(out, read_back)
 
 
 class DeviRegHouse:
