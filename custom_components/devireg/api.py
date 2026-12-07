@@ -564,7 +564,11 @@ class Thermostat:
             self._sent_temporary = temperature
 
     async def set_mode(self, mode: str) -> None:
-        """Switch control mode, cancelling 'special' modes first like the app does."""
+        """Switch control mode, cancelling 'special' modes first.
+
+        Unlike the app, which only ends a pause or a vacation and lets the
+        thermostat go back to its previous mode, the requested mode is forced.
+        """
         state = self.control_state
         if state in (None, ControlState.CONFIGURING, ControlState.FATAL):
             raise DeviRegError(f"{self.name} cannot change mode right now")

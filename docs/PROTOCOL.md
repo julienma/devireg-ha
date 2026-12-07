@@ -246,18 +246,44 @@ Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-0
 | 7 | off | | 7 | temporary "at home" off |
 | 8 | at home, temporary override | | | |
 
-Changing mode, as the app does (`api.py`, `set_mode`): first leave a special state (vacation: write
+Changing mode (`api.py`, `set_mode`) **[fork]**: first leave a special state (vacation: write
 `SCHEDULER_AWAY` with both dates invalid and `SCHEDULER_AWAY_ISPLANNED = false`; pause: command 5; off:
 command 3; override: command 7), then send the new mode (manual 1, schedule 0, override 6, pause 4, off 2,
 vacation: `SCHEDULER_AWAY` cleared and `SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). In
 configuring or fatal states, do not send mode commands.
 
+What the app does **[obs]** (debug logs, December 2026):
+- **Leaving pause or vacation**, it only writes the end (command 5; or `SCHEDULER_AWAY` with both dates
+  invalid and `SCHEDULER_AWAY_ISPLANNED = false`), and **the thermostat goes back by itself to the mode
+  it was in before** (manual stays manual). This fork also sends the new mode, so it forces the mode
+  asked for instead.
+- **Immediate vacation** ("Oui"): the same writes as this fork (period cleared, `ISPLANNED = true`); the
+  thermostat then fills in a start itself, with no end. After the vacation is cancelled, the thermostat
+  writes the past period back with `ISPLANNED = true`; the app does not show it.
+- **Planned vacation**: the period (start, end) then `ISPLANNED = true`. The hours the app writes are
+  UTC; the start the thermostat fills in itself for an immediate vacation did not match UTC
+  (unexplained).
+- **Override** ("Chez vous ? Débuter la période de chauffage maintenant"): command 6 first, then
+  `SETPOINT_TEMPORARY` = the comfort setpoint, in one message.
+- **Scope**: the app sends overrides, pause and vacation to every thermostat of the house, whatever
+  rooms are selected (the selection is ignored for the override); manual mode only to the rooms of
+  the zone.
+
 Setpoint of the current state: manual → `SETPOINT_MANUAL`, at home → `SETPOINT_COMFORT`, away →
 `SETPOINT_ECONOMY`, vacation → `SETPOINT_AWAY`, pause → `SETPOINT_FROST_PROTECTION`, override →
-`SETPOINT_TEMPORARY`. Changing the temperature while following the schedule is done as the app is
-reported to do (not in the references) **[fork]**: write `SETPOINT_TEMPORARY` and command 6, which
-holds it until the next schedule period, instead of changing the comfort or economy setting of every
-day.
+`SETPOINT_TEMPORARY`. Setting a temperature while following the schedule:
+- the app changes the setpoint of the current period (`SETPOINT_COMFORT` or `SETPOINT_ECONOMY`), for
+  every day **[obs]**;
+- this fork holds it until the next schedule period instead (an override) **[fork]**: command 6, then
+  `SETPOINT_TEMPORARY`, in one message, in that order (see below).
+
+**The thermostat's setpoint screen** **[obs]**: waking the screen and pressing again shows the setpoint;
+leaving that screen **always saves the value shown** as an override (state 8), even if the knob was not
+turned, even from the schedule. The value shown for an override only follows `SETPOINT_TEMPORARY` if
+it was written while the thermostat was already in override. Written the other way round
+(`SETPOINT_TEMPORARY`, then command 6), the screen shows the period setpoint, and merely looking at
+it replaces the override with the period setpoint. After a setpoint written in override, the
+thermostat pushes all its setpoints back, plus `NVM_SETPOINTS_CONF` (19 bytes).
 
 Other values: alarm bit field (`SYSTEM_ALARM_INFO`): 1 sensor disconnected, 2 short-circuited,
 4 overheat, 8 unrecoverable. Wizard: sensor type 0 Aube 10K, 1 Devi 15K, 2 Eberle 33K, 3 Ensto 47K,
@@ -349,7 +375,7 @@ once at debug).
 | MDG | 30467 | MDG_REVOKE_ALL_PAIRINGS | 1 byte Probably to be used as a command. Reads zero. |  |  |
 | MDG | 30468 | MDG_LICENCE_KEY | ? byte[] ? Likely stores device's license key. Not sent upon connecting. |  |  |
 | MDG | 30469 | MDG_RANDOM_BYTES | ? byte[] ? May be RNG seed |  |  |
-| MDG | 30470 | MDG_CONNECTION_COUNT | 1 byte Number of active connections | decoded (byte) |  |
+| MDG | 30470 | MDG_CONNECTION_COUNT | 1 byte Number of active connections | decoded (byte) | 1 with this fork alone, 2 while the app is connected too |
 | MDG | 30471 | MDG_PENDING_PAIRING | 33 byte[] ? Looks like peer ID; purpose is unknown. Reads zeroes on my device |  |  |
 | MDG | 30472 | MDG_ADD_PAIRING | 33 byte[] Original app always sets this to own peerID upon connection. Purpose is not known. |  |  |
 | MDG | 30473 | MDG_SERVER_DISCONNECT_COUNT | 2 short ? The name is self-descriptive, reads 0 on my device | decoded (count) |  |
@@ -393,7 +419,7 @@ once at debug).
 | DOMINION_SYSTEM | 29259 | NVM_WEEK_PLAN |  |  |  |
 | DOMINION_SYSTEM | 29260 | NVM_SCHEDULER_MODE |  |  |  |
 | DOMINION_SYSTEM | 29261 | NVM_SCHEDULER_TIME |  |  |  |
-| DOMINION_SYSTEM | 29262 | NVM_SETPOINTS_CONF | 25 byte[] Looks like raw NVRAM dump for all scheduler setpoints |  |  |
+| DOMINION_SYSTEM | 29262 | NVM_SETPOINTS_CONF | 25 byte[] Looks like raw NVRAM dump for all scheduler setpoints |  | 19 bytes, pushed with the setpoints after a setpoint change in override |
 | DOMINION_SYSTEM | 29263 | NVM_TRACING |  |  |  |
 | DOMINION_SYSTEM | 29264 | NVM_RUNTIME_STATS |  | named | pushed every second (17 bytes) |
 | DOMINION_SYSTEM | 29265 | NVM_HOME_EARLY |  |  |  |
@@ -423,9 +449,9 @@ once at debug).
 | DOMINION_SCHEDULER | 29335 | SCHEDULER_SETPOINT_FLOOR_COMFORT | 2 decimal Minimal floor temperature setting | decoded (decimal), written |  |
 | DOMINION_SCHEDULER | 29336 | SCHEDULER_SETPOINT_FLOOR_COMFORT_ENABLED | 1 boolean Enable keeping minimal floor temperature | decoded (bool), written |  |
 | DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal), written |  |
-| DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written |  |
-| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written |  |
-| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | written |  |
+| DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written | the override (state 8) setpoint; the app writes the comfort setpoint into it, after command 6 |
+| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation |
+| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | written | 14 bytes; the thermostat fills in the start of an immediate vacation (time does not match UTC), and writes the past period back after it is cancelled |
 | DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
 | DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |
 | DOMINION_LOGS | 29376 | LOG_RESET |  |  |  |

@@ -62,8 +62,9 @@ in the Energy dashboard. Thermostats wired to an external relay report no
 power, so their energy sensors stay empty.
 
 In Auto mode, changing the target temperature holds it until the next
-schedule period (the app's "at home" override), rather than editing the
-weekly comfort/economy setpoints. Those are available as number entities.
+schedule period (an override, preset *Home*). The DEVIsmart app edits the
+current period's comfort or economy setpoint for every day instead; those
+setpoints are available as number entities.
 Turning a thermostat on from Off resumes its weekly schedule.
 
 Measured temperatures are shown to a tenth of a degree (thermostats report
