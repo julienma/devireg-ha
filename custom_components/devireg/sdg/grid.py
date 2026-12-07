@@ -303,11 +303,13 @@ class Grid:
 
     async def _handle_message(self, msg_type: int, body: bytes) -> None:
         if msg_type == MSG_PONG:
+            # A pong is a pong even if garbled: settle the handshake before
+            # decoding, or a bad body would leave connect() waiting it out
             self._pong.set()
-            if proto.decode(body).get(1) == self._ping_seq - 1:
-                self._ping_delay = int((time.monotonic() - self._last_ping) * 1000)
             if self._connected and not self._connected.done():
                 self._connected.set_result(None)
+            if proto.decode(body).get(1) == self._ping_seq - 1:
+                self._ping_delay = int((time.monotonic() - self._last_ping) * 1000)
         elif msg_type in (MSG_REMOTE_REPLY, MSG_PAIR_REMOTE_REPLY):
             fields = proto.decode(body)
             future = self._requests.pop(fields.get(1, -1), None)

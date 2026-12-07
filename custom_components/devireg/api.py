@@ -49,9 +49,11 @@ COUNTERS = (
     Code.SYSTEM_MDG_CONNECT_ERROR,
     Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS,
     Code.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME,
-    # Shares used out of 10, and the clock's offset from UTC
+    # Shares used out of 10, and the clock: its offset from UTC, and whether
+    # the thermostat has set it yet (not right after a restart)
     Code.MDG_PAIRING_COUNT,
     Code.SYSTEM_TIME_OFFSET,
+    Code.SYSTEM_TIME_ISVALID,
 )
 PING_AFTER = 15
 STALE_AFTER = 30
@@ -314,6 +316,8 @@ class Thermostat:
         if self._tunnel:
             self._tunnel.close()
             self._tunnel = None
+        # A drift measured before the outage says nothing about the clock now
+        self._clock_drift = None
         if self.connected:
             self.connected = False
             self._house.notify(self)
@@ -470,14 +474,19 @@ class Thermostat:
             clock = dominion.decode_value(dominion.DATETIME, payload)
         except (IndexError, ValueError):
             return
-        self._clock_drift = (clock - datetime.now(UTC)).total_seconds()
-        if abs(self._clock_drift) > CLOCK_DRIFT_WARNING and not self._clock_warned:
+        self._clock_drift = drift = (clock - datetime.now(UTC)).total_seconds()
+        if self.values.get(Code.SYSTEM_TIME_ISVALID) is False:
+            # Not set yet (just restarted): not worth the one warning of the run
+            return
+        if abs(drift) > CLOCK_DRIFT_WARNING and not self._clock_warned:
             # Once per run: its weekly schedule runs at the wrong time
             self._clock_warned = True
             _LOGGER.warning(
-                "Thermostat %s clock is %d min off; its schedule runs early or late",
+                "Thermostat %s clock is %d min %s; its schedule runs %s",
                 self.name,
-                round(self._clock_drift / 60),
+                round(abs(drift) / 60),
+                "ahead" if drift > 0 else "behind",
+                "early" if drift > 0 else "late",
             )
 
     def clock_stats(self) -> dict[str, Any]:

@@ -54,3 +54,18 @@ async def test_a_wrong_clock_is_reported_once(socket_enabled, caplog) -> None:
         ]
         assert len(warnings) == 1
         assert "Bathroom" in warnings[0]
+
+
+async def test_a_clock_not_set_yet_is_not_reported(socket_enabled, caplog) -> None:
+    """Right after a restart the thermostat has no time yet: not worth the warning."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    not_valid = bytes([MsgClass.DOMINION_SYSTEM]) + (29236).to_bytes(2, "little") + b"\x01\x00"
+    async with _connected_house() as (_house, thermostat, t):
+        received = t.messages_received
+        await thermostat.push(not_valid)
+        for _ in range(3):
+            await thermostat.push(_tick(datetime(2000, 1, 1, tzinfo=UTC)))
+        await _wait_for_messages(t, received + 4)
+
+        assert t.clock_stats()["drift_s"] < 0
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING and "clock" in r.getMessage()]

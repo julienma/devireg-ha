@@ -196,6 +196,7 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS: (MsgClass.DOMINION_SYSTEM, COUNT),
     Code.SYSTEM_MDG_CONNECT_ERROR: (MsgClass.DOMINION_SYSTEM, COUNT),
     Code.SYSTEM_TIME_OFFSET: (MsgClass.DOMINION_SYSTEM, SHORT),
+    Code.SYSTEM_TIME_ISVALID: (MsgClass.DOMINION_SYSTEM, BOOL),
 }
 
 # Pushed but not decoded: thermostats flip MDG_CONNECTED_TO_SERVER every few
