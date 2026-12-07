@@ -74,6 +74,21 @@ async def test_an_override_preset_rewrites_the_known_setpoint_after_the_mode(soc
         ) + read(Code.SCHEDULER_AWAY_ISPLANNED) + read(Code.SCHEDULER_SETPOINT_TEMPORARY)
 
 
+async def test_an_override_preset_keeps_a_setpoint_not_read_back_yet(socket_enabled) -> None:
+    temporary = _packet(Code.SCHEDULER_SETPOINT_TEMPORARY, (1900).to_bytes(2, "little"))
+    async with thermostat_in(ControlState.AT_HOME, temporary) as (thermostat, fake):
+        async with asyncio.timeout(5):
+            while thermostat.get(Code.SCHEDULER_SETPOINT_TEMPORARY) is None:
+                await asyncio.sleep(0.01)
+        # The fake never answers the read-back: the state still says AT_HOME
+        await thermostat.set_target_temperature(22)
+        await thermostat.set_mode(MODE_OVERRIDE)
+        write = dominion.write_byte(
+            Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON
+        ) + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 22)
+        assert await fake.message_starting_with(write + read(Code.SCHEDULER_CONTROL_INFO))
+
+
 async def test_an_override_preset_without_a_known_setpoint_only_switches_mode(
     socket_enabled,
 ) -> None:

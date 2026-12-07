@@ -215,6 +215,8 @@ class Thermostat:
         self._clock_drift: float | None = None
         self._connected_at = 0.0
         self._clock_warned = False
+        # Override setpoint written but not read back yet, newer than values
+        self._sent_temporary: float | None = None
         self._tunnel = None
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -324,6 +326,7 @@ class Thermostat:
         # A drift, or a clock validity, from before the outage says nothing
         # about the clock now (the thermostat may have restarted)
         self._clock_drift = None
+        self._sent_temporary = None
         self.values.pop(Code.SYSTEM_TIME_ISVALID, None)
         if self.connected:
             self.connected = False
@@ -452,6 +455,8 @@ class Thermostat:
                 continue
             if known in dominion.IGNORED:
                 continue
+            if known is Code.SCHEDULER_SETPOINT_TEMPORARY:
+                self._sent_temporary = None
             if known not in dominion.CODE_INFO:
                 # Named but not used (or write-only, such as SCHEDULER_AWAY)
                 self._log_once(code, f"{known.name}, not decoded", payload)
@@ -538,8 +543,8 @@ class Thermostat:
         if state is ControlState.OFF:
             raise DeviRegError("Cannot set a temperature while the thermostat is off")
         if state in (ControlState.AT_HOME, ControlState.AWAY):
-            # Hold this temperature until the next period (an override), rather
-            # than change the period's setpoint for every day as the app does.
+            # Hold this temperature until the next period (an override): the
+            # app changes the period's setpoint for every day instead.
             # Override first, then its setpoint, the order the app uses for its
             # own overrides: the other way round, the thermostat's screen shows
             # the period setpoint and saves it as the override as soon as
@@ -549,11 +554,14 @@ class Thermostat:
                 + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature),
                 (Code.SCHEDULER_SETPOINT_TEMPORARY, Code.SCHEDULER_CONTROL_INFO),
             )
+            self._sent_temporary = temperature
             return
         code = STATE_SETPOINT.get(state, Code.SCHEDULER_SETPOINT_MANUAL)
         await self._send(
             dominion.write_decimal(code, temperature), (code, Code.SCHEDULER_CONTROL_INFO)
         )
+        if code is Code.SCHEDULER_SETPOINT_TEMPORARY:
+            self._sent_temporary = temperature
 
     async def set_mode(self, mode: str) -> None:
         """Switch control mode, cancelling 'special' modes first like the app does."""
@@ -582,8 +590,11 @@ class Thermostat:
         elif mode == MODE_OVERRIDE:
             out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
             # Rewrite the override setpoint after the mode, or the thermostat's
-            # screen keeps showing the period setpoint (see set_target_temperature)
-            temporary = self.values.get(Code.SCHEDULER_SETPOINT_TEMPORARY)
+            # screen keeps showing the period setpoint (see set_target_temperature).
+            # A setpoint just sent and not read back yet is newer than the values
+            temporary = self._sent_temporary
+            if temporary is None:
+                temporary = self.values.get(Code.SCHEDULER_SETPOINT_TEMPORARY)
             if temporary is not None:
                 out += dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temporary)
                 read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
