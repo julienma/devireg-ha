@@ -70,6 +70,11 @@ Measured temperatures are shown to a tenth of a degree (thermostats report
 hundredths, which are noise). The diagnostics download includes, per
 thermostat, the number and duration of outages since Home Assistant started.
 
+For thermostats that keep going offline, three diagnostic sensors (disabled
+by default) show the firmware's Wi-Fi disconnections, cloud disconnections and
+restarts. A thermostat clock that drifts by more than 2 minutes, which shifts
+its weekly schedule, is reported once in the log.
+
 The climate entity's `schedule_period` attribute is `comfort` or `economy`
 while the thermostat follows its schedule, and empty otherwise (override,
 pause, manual, vacation, off). Automations can use it to act at the start of

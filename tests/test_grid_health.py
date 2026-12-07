@@ -152,3 +152,20 @@ async def test_unreachable_grid_servers_are_skipped_quickly(monkeypatch) -> None
     async with asyncio.timeout(1):
         with pytest.raises(grid_module.SDGError):
             await client.connect()
+
+
+async def test_malformed_grid_messages_are_ignored(socket_enabled) -> None:
+    """Like OpenSDG, a garbled pong, reply or incoming call does not drop the grid."""
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    client = await _connected_client(await grid.start())
+    try:
+        for garbled in (b"\x05\xff", b"\x0b\x08", b"\x0c\xff"):  # truncated varints
+            await grid.push(garbled)
+        await asyncio.sleep(0.2)
+        assert client.connected
+        tunnel = await client.connect_to_peer(bytes.fromhex(thermostat.peer_id), "dominion-1.0")
+        tunnel.close()
+    finally:
+        await client.close()
+        await grid.stop()

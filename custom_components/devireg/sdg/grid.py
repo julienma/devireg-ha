@@ -283,14 +283,26 @@ class Grid:
             return
         msg_type, body = data[0], data[1:]
         if msg_type == MSG_PROTOCOL_VERSION:
-            fields = proto.decode(body)
-            if fields.get(1) != PROTOCOL_VERSION_MAGIC or (
-                fields.get(2),
-                fields.get(3),
-            ) != (PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR):
-                raise ProtocolError(f"Unsupported grid protocol {fields}")
-            await self._ping()
-        elif msg_type == MSG_PONG:
+            # A garbled version message fails the handshake, as it should
+            await self._handle_version(body)
+            return
+        try:
+            await self._handle_message(msg_type, body)
+        except (ValueError, TypeError) as err:
+            # Like OpenSDG: a garbled message is dropped, the grid is kept
+            _LOGGER.debug("Ignoring malformed grid message %s (%s): %s", msg_type, err, body.hex())
+
+    async def _handle_version(self, body: bytes) -> None:
+        fields = proto.decode(body)
+        if fields.get(1) != PROTOCOL_VERSION_MAGIC or (
+            fields.get(2),
+            fields.get(3),
+        ) != (PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR):
+            raise ProtocolError(f"Unsupported grid protocol {fields}")
+        await self._ping()
+
+    async def _handle_message(self, msg_type: int, body: bytes) -> None:
+        if msg_type == MSG_PONG:
             self._pong.set()
             if proto.decode(body).get(1) == self._ping_seq - 1:
                 self._ping_delay = int((time.monotonic() - self._last_ping) * 1000)

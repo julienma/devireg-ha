@@ -221,11 +221,16 @@ class FakeGrid:
         self._grid.close()
         self._relay.close()
 
+    async def push(self, data: bytes) -> None:
+        """Send a raw control message to the connected client."""
+        await self.client_tunnel.send(data)
+
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
         tunnel = ServerTunnel(reader, writer, self.keypair)
         await tunnel.handshake()
         assert tunnel.had_certificate is True
+        self.client_tunnel = tunnel
         try:
             while True:
                 data = await tunnel.recv()
