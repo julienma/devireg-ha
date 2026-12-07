@@ -192,3 +192,47 @@ async def test_a_garbled_call_reply_fails_the_call_at_once(socket_enabled) -> No
     finally:
         await client.close()
         await grid.stop()
+
+
+async def test_a_call_reply_garbled_inside_fails_as_a_protocol_error(socket_enabled) -> None:
+    from custom_components.devireg.sdg import ProtocolError, proto
+
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    client = await _connected_client(await grid.start())
+    try:
+        grid.mute = True
+        call = asyncio.ensure_future(
+            client.connect_to_peer(bytes.fromhex(thermostat.peer_id), "dominion-1.0", timeout=10)
+        )
+        await asyncio.sleep(0.1)
+        # Readable reply (id 0, result OK) whose peer info is garbage
+        await grid.push(
+            b"\x0b" + proto.encode([(1, proto.VARINT, 0), (2, proto.VARINT, 0), (3, proto.LENGTH, b"\xff")])
+        )
+        async with asyncio.timeout(2):
+            with pytest.raises(ProtocolError):
+                await call
+    finally:
+        await client.close()
+        await grid.stop()
+
+
+async def test_an_incoming_call_with_fields_of_the_wrong_type_is_ignored(socket_enabled) -> None:
+    """Numbers where text is expected: no crash, no huge allocation, grid kept."""
+    from custom_components.devireg.sdg import proto
+
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    client = await _connected_client(await grid.start())
+    try:
+        await grid.push(
+            b"\x0c"
+            + proto.encode([(1, proto.VARINT, 7), (2, proto.VARINT, 5), (3, proto.VARINT, 10**10)])
+        )
+        await asyncio.sleep(0.2)
+        assert client.connected
+        assert client.incoming_calls == [("", "")]
+    finally:
+        await client.close()
+        await grid.stop()

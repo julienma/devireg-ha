@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
+from custom_components.devireg import api
 from custom_components.devireg.dominion import MsgClass
 
 from .test_messages import _connected_house, _wait_for_messages
@@ -39,7 +40,8 @@ async def test_clock_ticks_measure_drift_without_updating_entities(socket_enable
         assert updates == []
 
 
-async def test_a_wrong_clock_is_reported_once(socket_enabled, caplog) -> None:
+async def test_a_wrong_clock_is_reported_once(socket_enabled, caplog, monkeypatch) -> None:
+    monkeypatch.setattr(api, "CLOCK_SETTLE", 0)
     caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
     async with _connected_house() as (_house, thermostat, t):
         received = t.messages_received
@@ -79,3 +81,14 @@ async def test_a_clock_back_at_2000_is_not_reported(socket_enabled, caplog) -> N
         await thermostat.push(_tick(datetime(2000, 1, 1, tzinfo=UTC)))
         await _wait_for_messages(t, received + 1)
         assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+async def test_no_clock_warning_right_after_connecting(socket_enabled, caplog) -> None:
+    """A thermostat that just restarted may not have said yet that its clock is unset."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (_house, thermostat, t):
+        received = t.messages_received
+        await thermostat.push(_tick(datetime.now(UTC) - timedelta(minutes=10)))
+        await _wait_for_messages(t, received + 1)
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert -660 < t.clock_stats()["drift_s"] < -540  # still measured

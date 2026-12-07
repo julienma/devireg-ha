@@ -34,6 +34,9 @@ STARTUP_SPACING = 1
 WATCHDOG_INTERVAL = 5
 # A thermostat clock off by more than this (seconds) runs its schedule at the wrong time
 CLOCK_DRIFT_WARNING = 120
+# Seconds after connecting before warning: a thermostat that just restarted
+# answers whether its clock is set only once the counters are polled
+CLOCK_SETTLE = 60
 # Heating-time counters (energy) are not pushed: ask for them this often
 COUNTERS_INTERVAL = 300
 COUNTERS = (
@@ -209,6 +212,7 @@ class Thermostat:
         self.messages_received = 0
         self._unknown_codes: set[int] = set()
         self._clock_drift: float | None = None
+        self._connected_at = 0.0
         self._clock_warned = False
         self._tunnel = None
         self._task: asyncio.Task | None = None
@@ -316,8 +320,10 @@ class Thermostat:
         if self._tunnel:
             self._tunnel.close()
             self._tunnel = None
-        # A drift measured before the outage says nothing about the clock now
+        # A drift, or a clock validity, from before the outage says nothing
+        # about the clock now (the thermostat may have restarted)
         self._clock_drift = None
+        self.values.pop(Code.SYSTEM_TIME_ISVALID, None)
         if self.connected:
             self.connected = False
             self._house.notify(self)
@@ -387,6 +393,7 @@ class Thermostat:
 
     def _mark_connected(self) -> None:
         self.connected = True
+        self._connected_at = time.monotonic()
         self.last_error = None
         if self._offline_since is None:
             _LOGGER.info("Connected to thermostat %s", self.name)
@@ -475,6 +482,8 @@ class Thermostat:
         except (IndexError, ValueError):
             return
         self._clock_drift = drift = (clock - datetime.now(UTC)).total_seconds()
+        if time.monotonic() - self._connected_at < CLOCK_SETTLE:
+            return
         if self.values.get(Code.SYSTEM_TIME_ISVALID) is False or clock.year < 2020:
             # Not set yet (just restarted, reads 2000 until it gets the time):
             # not worth the one warning of the run

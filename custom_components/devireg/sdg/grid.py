@@ -268,8 +268,9 @@ class Grid:
     async def _reader(self) -> None:
         assert self._tunnel
         try:
-            while True:
-                await self._handle(await self._tunnel.recv())
+            # Ends when _handle closed the grid itself (a garbled call reply)
+            while (tunnel := self._tunnel) is not None:
+                await self._handle(await tunnel.recv())
         except asyncio.CancelledError:
             raise
         except Exception as err:  # noqa: BLE001
@@ -277,6 +278,9 @@ class Grid:
             if self._connected and not self._connected.done():
                 self._connected.set_exception(SDGError(f"Grid handshake failed: {err}"))
             await self._lost()
+            return
+        if self._connected and not self._connected.done():
+            self._connected.set_exception(SDGError("Grid handshake failed: garbled reply"))
 
     async def _handle(self, data: bytes) -> None:
         if not data:
@@ -327,12 +331,19 @@ class Grid:
             # the iOS app, ignores them without a reply. Do the same, and
             # note the call so a failed pairing can report it (issue #2).
             fields = proto.decode(body)
-            try:
-                peer = proto.decode(fields.get(2, b"")).get(3, b"")
-                peer_id = bytes(peer).decode(errors="replace")
-            except ValueError:
-                peer_id = ""
-            protocol = bytes(fields.get(3, b"")).decode(errors="replace")
+            # Fields of the wrong wire type are garbled too: only text is read
+            # (bytes() of a number would allocate that many bytes)
+            peer_id = protocol = ""
+            details = fields.get(2)
+            if isinstance(details, bytes):
+                try:
+                    peer = proto.decode(details).get(3)
+                except ValueError:
+                    peer = None
+                if isinstance(peer, bytes):
+                    peer_id = peer.decode(errors="replace")
+            if isinstance(fields.get(3), bytes):
+                protocol = fields[3].decode(errors="replace")
             self.incoming_calls.append((peer_id, protocol))
             _LOGGER.info(
                 "Incoming call from %s… with protocol %s, ignored", peer_id[:8], protocol
@@ -358,9 +369,12 @@ class Grid:
 
         if reply.get(2, 0) != 0 or 3 not in reply:
             raise ConnectionRefused(f"Grid refused the connection (code {reply.get(2)})")
-        peer = proto.decode(reply[3])
-        server = proto.decode(peer[4])
-        return server[1].decode(), server[2], peer[5]
+        try:
+            peer = proto.decode(reply[3])
+            server = proto.decode(peer[4])
+            return server[1].decode(), server[2], peer[5]
+        except (ValueError, KeyError, TypeError, AttributeError) as err:
+            raise ProtocolError(f"Garbled call reply: {err!r}") from err
 
     async def connect_to_peer(
         self,
