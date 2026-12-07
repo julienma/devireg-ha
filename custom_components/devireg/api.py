@@ -34,8 +34,9 @@ STARTUP_SPACING = 1
 WATCHDOG_INTERVAL = 5
 # A thermostat clock off by more than this (seconds) runs its schedule at the wrong time
 CLOCK_DRIFT_WARNING = 120
-# Seconds after connecting before warning: a thermostat that just restarted
-# answers whether its clock is set only once the counters are polled
+# Seconds after connecting before warning, unless the thermostat has already
+# said its clock is valid: one that just restarted answers whether its clock
+# is set only once the counters are polled
 CLOCK_SETTLE = 60
 # Heating-time counters (energy) are not pushed: ask for them this often
 COUNTERS_INTERVAL = 300
@@ -482,9 +483,11 @@ class Thermostat:
         except (IndexError, ValueError):
             return
         self._clock_drift = drift = (clock - datetime.now(UTC)).total_seconds()
-        if time.monotonic() - self._connected_at < CLOCK_SETTLE:
+        valid = self.values.get(Code.SYSTEM_TIME_ISVALID)
+        if valid is None and time.monotonic() - self._connected_at < CLOCK_SETTLE:
+            # Not answered yet this session: give it time to say its clock is unset
             return
-        if self.values.get(Code.SYSTEM_TIME_ISVALID) is False or clock.year < 2020:
+        if valid is False or clock.year < 2020:
             # Not set yet (just restarted, reads 2000 until it gets the time):
             # not worth the one warning of the run
             return

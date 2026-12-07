@@ -322,7 +322,11 @@ class Grid:
                 self._ping_delay = int((time.monotonic() - self._last_ping) * 1000)
         elif msg_type in (MSG_REMOTE_REPLY, MSG_PAIR_REMOTE_REPLY):
             fields = proto.decode(body)
-            future = self._requests.pop(fields.get(1, -1), None)
+            request_id = fields.get(1)
+            if not isinstance(request_id, int):
+                # Cannot be matched to its call either: garbled
+                raise ValueError(f"Call reply without a request id: {request_id!r}")
+            future = self._requests.pop(request_id, None)
             if future and not future.done():
                 future.set_result(fields)
         elif msg_type == MSG_INCOMING_CALL:
@@ -372,9 +376,12 @@ class Grid:
         try:
             peer = proto.decode(reply[3])
             server = proto.decode(peer[4])
-            return server[1].decode(), server[2], peer[5]
+            host, port, tunnel_id = server[1].decode(), server[2], peer[5]
         except (ValueError, KeyError, TypeError, AttributeError) as err:
             raise ProtocolError(f"Garbled call reply: {err!r}") from err
+        if not isinstance(port, int) or not 0 < port < 65536 or not isinstance(tunnel_id, bytes):
+            raise ProtocolError(f"Garbled call reply: relay {host!r}:{port!r}")
+        return host, port, tunnel_id
 
     async def connect_to_peer(
         self,

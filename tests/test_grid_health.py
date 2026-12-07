@@ -236,3 +236,41 @@ async def test_an_incoming_call_with_fields_of_the_wrong_type_is_ignored(socket_
     finally:
         await client.close()
         await grid.stop()
+
+
+async def _garbled_reply_fails_the_call(reply_fields) -> None:
+    """Push a call reply built from reply_fields while a call waits; it must fail at once."""
+    from custom_components.devireg.sdg import SDGError, proto
+
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    client = await _connected_client(await grid.start())
+    try:
+        grid.mute = True
+        call = asyncio.ensure_future(
+            client.connect_to_peer(bytes.fromhex(thermostat.peer_id), "dominion-1.0", timeout=10)
+        )
+        await asyncio.sleep(0.1)
+        await grid.push(b"\x0b" + proto.encode(reply_fields))
+        async with asyncio.timeout(2):
+            with pytest.raises(SDGError):
+                await call
+    finally:
+        await client.close()
+        await grid.stop()
+
+
+async def test_a_call_reply_with_a_port_of_the_wrong_type_fails_at_once(socket_enabled) -> None:
+    from custom_components.devireg.sdg import proto
+
+    server = proto.encode([(1, proto.LENGTH, "127.0.0.1"), (2, proto.LENGTH, b"443")])
+    peer = proto.encode([(3, proto.LENGTH, "x"), (4, proto.LENGTH, server), (5, proto.LENGTH, b"t")])
+    await _garbled_reply_fails_the_call(
+        [(1, proto.VARINT, 0), (2, proto.VARINT, 0), (3, proto.LENGTH, peer)]
+    )
+
+
+async def test_a_call_reply_without_request_id_fails_at_once(socket_enabled) -> None:
+    from custom_components.devireg.sdg import proto
+
+    await _garbled_reply_fails_the_call([(2, proto.VARINT, 1)])
