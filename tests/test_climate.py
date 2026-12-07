@@ -136,3 +136,20 @@ async def test_a_push_only_updates_the_entities_of_its_thermostat(
                 await asyncio.sleep(0.02)
 
         assert hass.states.get("climate.room_0").last_reported == before
+
+
+async def test_connectivity_sensors_exist_but_are_disabled(hass: HomeAssistant, socket_enabled) -> None:
+    """For thermostats that keep going offline: Wi-Fi drops, cloud drops or restarts?"""
+    from homeassistant.helpers import entity_registry as er
+
+    async with house_with(hass, ControlState.AT_HOME):
+        registry = er.async_get(hass)
+        for entity_id in (
+            "sensor.bathroom_wi_fi_disconnections",
+            "sensor.bathroom_cloud_disconnections",
+            "sensor.bathroom_restarts",
+        ):
+            entry = registry.async_get(entity_id)
+            assert entry is not None, entity_id
+            assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+            assert entry.entity_category == "diagnostic"

@@ -13,10 +13,14 @@ from custom_components.devireg.sdg import generate_private_key
 from .fake_sdg import FakeGrid, FakeThermostat
 from .test_protocol import _packet
 
-# Seen on hardware every second: the thermostat's clock (code 29237), unknown to us
+# Seen on hardware every second: the thermostat's clock, 2026-12-01 23:34:16 UTC
 CLOCK_TICK = bytes([MsgClass.DOMINION_SYSTEM]) + (29237).to_bytes(2, "little") + bytes(
     [6, 0x10, 0x22, 0x17, 0x41, 0x0C, 0x1A]
 )
+# A code nobody has documented
+MYSTERY = bytes([MsgClass.DOMINION_SYSTEM]) + (31000).to_bytes(2, "little") + b"\x01\x07"
+# Pushed every second on hardware, named by the openHAB binding but not used
+RUNTIME_STATS = bytes([MsgClass.DOMINION_SYSTEM]) + (29264).to_bytes(2, "little") + b"\x02\x01\x02"
 # Seen every ~7 s: the unreliable "connected to server" flag flipping
 CLOUD_FLAG_ON = _packet(Code.MDG_CONNECTED_TO_SERVER, b"\x01")
 CLOUD_FLAG_OFF = _packet(Code.MDG_CONNECTED_TO_SERVER, b"\x00")
@@ -78,8 +82,19 @@ async def test_each_unknown_code_is_logged_once(socket_enabled, caplog) -> None:
     async with _connected_house() as (house, thermostat, t):
         received = t.messages_received
         for _ in range(3):
-            await thermostat.push(CLOCK_TICK)
+            await thermostat.push(MYSTERY)
         await _wait_for_messages(t, received + 3)
-        lines = [r.getMessage() for r in caplog.records if "unknown code 29237" in r.getMessage()]
+        lines = [r.getMessage() for r in caplog.records if "unknown code 31000" in r.getMessage()]
         assert len(lines) == 1
-        assert CLOCK_TICK[4:].hex() in lines[0]  # the payload, to work out what it means
+        assert MYSTERY[4:].hex() in lines[0]  # the payload, to work out what it means
+
+
+async def test_named_codes_we_do_not_use_are_logged_once_by_name(socket_enabled, caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (house, thermostat, t):
+        received = t.messages_received
+        for _ in range(3):
+            await thermostat.push(RUNTIME_STATS)
+        await _wait_for_messages(t, received + 3)
+        lines = [r.getMessage() for r in caplog.records if "NVM_RUNTIME_STATS" in r.getMessage()]
+        assert len(lines) == 1

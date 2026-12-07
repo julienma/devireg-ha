@@ -1,0 +1,56 @@
+"""The thermostat's clock drives its weekly schedule: check it against ours."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+from custom_components.devireg.dominion import MsgClass
+
+from .test_messages import _connected_house, _wait_for_messages
+
+
+def _tick(when: datetime) -> bytes:
+    """SYSTEM_TIME as thermostats push it every second."""
+    when = when.astimezone(UTC)
+    payload = bytes(
+        [
+            when.second,
+            when.minute,
+            when.hour,
+            when.day | (when.isoweekday() << 5),
+            when.month,
+            when.year - 2000,
+        ]
+    )
+    return bytes([MsgClass.DOMINION_SYSTEM]) + (29237).to_bytes(2, "little") + bytes([6]) + payload
+
+
+async def test_clock_ticks_measure_drift_without_updating_entities(socket_enabled) -> None:
+    async with _connected_house() as (house, thermostat, t):
+        updates = []
+        house.add_listener(updates.append)
+        received = t.messages_received
+        for _ in range(3):
+            await thermostat.push(_tick(datetime.now(UTC)))
+        await _wait_for_messages(t, received + 3)
+
+        assert abs(t.clock_stats()["drift_s"]) < 5
+        assert updates == []
+
+
+async def test_a_wrong_clock_is_reported_once(socket_enabled, caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (house, thermostat, t):
+        received = t.messages_received
+        for _ in range(3):
+            await thermostat.push(_tick(datetime.now(UTC) - timedelta(minutes=10)))
+        await _wait_for_messages(t, received + 3)
+
+        assert -660 < t.clock_stats()["drift_s"] < -540
+        warnings = [
+            r.getMessage() for r in caplog.records
+            if r.levelno == logging.WARNING and "clock" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert "Bathroom" in warnings[0]

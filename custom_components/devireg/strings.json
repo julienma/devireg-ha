@@ -95,6 +95,15 @@
       },
       "heater_power": {
         "name": "Heater power"
+      },
+      "wifi_disconnections": {
+        "name": "Wi-Fi disconnections"
+      },
+      "cloud_disconnections": {
+        "name": "Cloud disconnections"
+      },
+      "restarts": {
+        "name": "Restarts"
       }
     },
     "binary_sensor": {

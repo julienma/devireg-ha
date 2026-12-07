@@ -95,6 +95,15 @@
       },
       "heater_power": {
         "name": "Puissance du chauffage"
+      },
+      "wifi_disconnections": {
+        "name": "Déconnexions Wi-Fi"
+      },
+      "cloud_disconnections": {
+        "name": "Déconnexions du cloud"
+      },
+      "restarts": {
+        "name": "Redémarrages"
       }
     },
     "binary_sensor": {

@@ -102,6 +102,24 @@ SENSORS: tuple[DeviRegSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
     ),
+    # Connectivity counters kept by the firmware (codes from the openHAB DEVIreg
+    # binding): when a thermostat keeps going offline, they tell Wi-Fi drops,
+    # cloud drops and restarts apart.
+    *(
+        DeviRegSensorDescription(
+            key=key,
+            translation_key=key,
+            code=code,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+        )
+        for key, code in (
+            ("wifi_disconnections", Code.WIFI_DISCONNECT_COUNT),
+            ("cloud_disconnections", Code.MDG_SERVER_DISCONNECT_COUNT),
+            ("restarts", Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS),
+        )
+    ),
     DeviRegSensorDescription(
         key="relay_switch_count",
         translation_key="relay_switch_count",

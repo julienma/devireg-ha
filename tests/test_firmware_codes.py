@@ -1,0 +1,50 @@
+"""Codes documented by the openHAB DEVIreg binding (Sonic-Amiga), decoded or at least named."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from custom_components.devireg import dominion
+from custom_components.devireg.dominion import Code, MsgClass
+
+
+def test_thermostat_clock_is_decoded_as_utc() -> None:
+    # Seen on hardware every second (debug log, 2026-12-02 00:34 local time)
+    payload = bytes.fromhex("102217410c1a")
+    assert dominion.decode_value(dominion.DATETIME, payload) == datetime(
+        2026, 12, 1, 23, 34, 16, tzinfo=UTC
+    )
+
+
+def test_counters_of_any_width_are_decoded() -> None:
+    assert dominion.decode_value(dominion.COUNT, (513).to_bytes(2, "little")) == 513
+    assert dominion.decode_value(dominion.COUNT, (70000).to_bytes(4, "little")) == 70000
+
+
+def test_connectivity_codes_are_decoded_with_their_class() -> None:
+    for code, msg_class in (
+        (Code.WIFI_DISCONNECT_COUNT, MsgClass.WIFI),
+        (Code.WIFI_ERROR_CODE, MsgClass.WIFI),
+        (Code.MDG_SERVER_DISCONNECT_COUNT, MsgClass.MDG),
+        (Code.MDG_ERROR_CODE, MsgClass.MDG),
+        (Code.MDG_PAIRING_COUNT, MsgClass.MDG),
+        (Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS, MsgClass.DOMINION_SYSTEM),
+        (Code.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME, MsgClass.DOMINION_SYSTEM),
+        (Code.SYSTEM_MDG_CONNECT_ERROR, MsgClass.DOMINION_SYSTEM),
+        (Code.SYSTEM_TIME_OFFSET, MsgClass.DOMINION_SYSTEM),
+    ):
+        assert dominion.CODE_INFO[code][0] == msg_class, code.name
+        # A read request carries the class, so the thermostat knows what we ask for
+        assert dominion.read_request(code)[1] == msg_class, code.name
+
+
+def test_codes_seen_on_hardware_have_names() -> None:
+    for value, name in (
+        (29237, "SYSTEM_TIME"),
+        (29264, "NVM_RUNTIME_STATS"),
+        (29271, "SYSTEM_MDG_CONNECT_PROGRESS"),
+        (29296, "HEATING_TEMPERATURE_TOP"),
+        (29297, "HEATING_TEMPERATURE_BOTTOM"),
+        (29705, "TESTANDPRODUCTION_UNCOMPENSATED_ROOM"),
+    ):
+        assert Code(value).name == name

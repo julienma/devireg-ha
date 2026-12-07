@@ -8,14 +8,17 @@ value, 1 to request it. Codes come from the openHAB DEVIreg binding.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from enum import IntEnum
 from typing import Any
 
 
 class MsgClass(IntEnum):
     DEVICEGLOBAL = 0
+    TESTANDPRODUCTION = 1
     WIFI = 2
     MDG = 3
+    SOFTWAREUPDATE = 4
     DOMINION_SYSTEM = 5
     DOMINION_HEATING = 6
     DOMINION_SCHEDULER = 7
@@ -63,6 +66,25 @@ class Code(IntEnum):
     LOG_ENERGY_CONSUMPTION_TOTAL = 29377
     LOG_ENERGY_CONSUMPTION_30DAYS = 29378
     LOG_ENERGY_CONSUMPTION_7DAYS = 29379
+    # Named after the openHAB DEVIreg binding (Sonic-Amiga). Connectivity and
+    # clock, read for the diagnostics:
+    WIFI_ERROR_CODE = 1009
+    MDG_ERROR_CODE = 1010
+    SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME = 29234
+    SYSTEM_RUNTIME_INFO_SYSTEM_RESETS = 29235
+    SYSTEM_TIME_ISVALID = 29236
+    SYSTEM_TIME = 29237
+    SYSTEM_TIME_OFFSET = 29238
+    SYSTEM_MDG_CONNECT_ERROR = 29273
+    WIFI_DISCONNECT_COUNT = 29802
+    MDG_PAIRING_COUNT = 29828
+    MDG_SERVER_DISCONNECT_COUNT = 30473
+    # Pushed by thermostats but not used, named for readable debug logs
+    NVM_RUNTIME_STATS = 29264
+    SYSTEM_MDG_CONNECT_PROGRESS = 29271
+    HEATING_TEMPERATURE_TOP = 29296
+    HEATING_TEMPERATURE_BOTTOM = 29297
+    TESTANDPRODUCTION_UNCOMPENSATED_ROOM = 29705
 
 
 class ControlState(IntEnum):
@@ -110,6 +132,11 @@ UINT = "uint"
 VERSION = "version"
 STRING = "string"
 WIZARD = "wizard"
+# Unsigned little-endian integer of whatever width the thermostat sends: the
+# exact width of some counters is not documented
+COUNT = "count"
+# Seconds, minutes, hours, day | weekday << 5, month, year - 2000, in UTC
+DATETIME = "datetime"
 
 # regulationType values
 REGULATION_ROOM = 0
@@ -160,6 +187,15 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.LOG_ENERGY_CONSUMPTION_TOTAL: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_30DAYS: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_7DAYS: (MsgClass.DOMINION_LOGS, UINT),
+    Code.WIFI_ERROR_CODE: (MsgClass.WIFI, COUNT),
+    Code.WIFI_DISCONNECT_COUNT: (MsgClass.WIFI, COUNT),
+    Code.MDG_ERROR_CODE: (MsgClass.MDG, COUNT),
+    Code.MDG_PAIRING_COUNT: (MsgClass.MDG, COUNT),
+    Code.MDG_SERVER_DISCONNECT_COUNT: (MsgClass.MDG, COUNT),
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME: (MsgClass.DOMINION_SYSTEM, COUNT),
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS: (MsgClass.DOMINION_SYSTEM, COUNT),
+    Code.SYSTEM_MDG_CONNECT_ERROR: (MsgClass.DOMINION_SYSTEM, COUNT),
+    Code.SYSTEM_TIME_OFFSET: (MsgClass.DOMINION_SYSTEM, SHORT),
 }
 
 # Pushed but not decoded: thermostats flip MDG_CONNECTED_TO_SERVER every few
@@ -203,6 +239,15 @@ def decode_value(kind: str, payload: bytes) -> Any:
         length = payload[0]
         text = payload[1 : 1 + length].split(b"\x00", 1)[0]
         return text.decode(errors="replace")
+    if kind == COUNT:
+        if not payload:
+            raise ValueError("Empty counter")
+        return int.from_bytes(payload, "little")
+    if kind == DATETIME:
+        second, minute, hour, day, month, year = payload[:6]
+        return datetime(
+            year + 2000, month, day & 31, hour & 63, minute, second, tzinfo=UTC
+        )
     if kind == WIZARD:
         # Installer setup, sent as an array: length byte, then sensor type,
         # regulation type, flooring type, room type, output power.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import logging
 import random
 import time
@@ -31,12 +32,26 @@ RECONNECT_JITTER = 0.2
 # First connections at startup, one thermostat after the other
 STARTUP_SPACING = 1
 WATCHDOG_INTERVAL = 5
+# A thermostat clock off by more than this (seconds) runs its schedule at the wrong time
+CLOCK_DRIFT_WARNING = 120
 # Heating-time counters (energy) are not pushed: ask for them this often
 COUNTERS_INTERVAL = 300
 COUNTERS = (
     Code.LOG_ENERGY_CONSUMPTION_7DAYS,
     Code.LOG_ENERGY_CONSUMPTION_30DAYS,
     Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME,
+    # Connectivity, for the diagnostics: tells Wi-Fi drops, cloud drops and
+    # restarts apart when a thermostat keeps going offline
+    Code.WIFI_DISCONNECT_COUNT,
+    Code.WIFI_ERROR_CODE,
+    Code.MDG_SERVER_DISCONNECT_COUNT,
+    Code.MDG_ERROR_CODE,
+    Code.SYSTEM_MDG_CONNECT_ERROR,
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS,
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME,
+    # Shares used out of 10, and the clock's offset from UTC
+    Code.MDG_PAIRING_COUNT,
+    Code.SYSTEM_TIME_OFFSET,
 )
 PING_AFTER = 15
 STALE_AFTER = 30
@@ -191,6 +206,8 @@ class Thermostat:
         self.last_error: str | None = None
         self.messages_received = 0
         self._unknown_codes: set[int] = set()
+        self._clock_drift: float | None = None
+        self._clock_warned = False
         self._tunnel = None
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -415,19 +432,17 @@ class Thermostat:
             try:
                 known = Code(code)
             except ValueError:
-                if code not in self._unknown_codes:
-                    # Once per code: keeps them visible without the per-second noise
-                    self._unknown_codes.add(code)
-                    _LOGGER.debug(
-                        "Thermostat %s sent unknown code %d (class %d): %s",
-                        self.name,
-                        code,
-                        msg_class,
-                        payload.hex(),
-                    )
+                self._log_once(code, f"unknown code {code} (class {msg_class})", payload)
                 continue
-            if known not in dominion.CODE_INFO or known in dominion.IGNORED:
-                # A code we only ever write, such as SCHEDULER_AWAY, or noise
+            if known is Code.SYSTEM_TIME:
+                # Pushed every second: measure the drift, do not update entities
+                self._check_clock(payload)
+                continue
+            if known in dominion.IGNORED:
+                continue
+            if known not in dominion.CODE_INFO:
+                # Named but not used (or write-only, such as SCHEDULER_AWAY)
+                self._log_once(code, f"{known.name}, not decoded", payload)
                 continue
             kind = dominion.CODE_INFO[known][1]
             try:
@@ -439,10 +454,39 @@ class Thermostat:
                 self.values[known] = value
                 changed = True
         if changed:
-            # Thermostats also push their clock and other unknown codes every
-            # second; only log messages that changed something
+            # Thermostats also push their clock and other codes every second;
+            # only log messages that changed something
             _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
             self._house.notify(self)
+
+    def _log_once(self, code: int, what: str, payload: bytes) -> None:
+        """Log a code we do not decode once: visible for protocol work, without the noise."""
+        if code not in self._unknown_codes:
+            self._unknown_codes.add(code)
+            _LOGGER.debug("Thermostat %s sent %s: %s", self.name, what, payload.hex())
+
+    def _check_clock(self, payload: bytes) -> None:
+        try:
+            clock = dominion.decode_value(dominion.DATETIME, payload)
+        except (IndexError, ValueError):
+            return
+        self._clock_drift = (clock - datetime.now(UTC)).total_seconds()
+        if abs(self._clock_drift) > CLOCK_DRIFT_WARNING and not self._clock_warned:
+            # Once per run: its weekly schedule runs at the wrong time
+            self._clock_warned = True
+            _LOGGER.warning(
+                "Thermostat %s clock is %d min off; its schedule runs early or late",
+                self.name,
+                round(self._clock_drift / 60),
+            )
+
+    def clock_stats(self) -> dict[str, Any]:
+        """The thermostat's clock against ours, for the diagnostics."""
+        offset = self.values.get(Code.SYSTEM_TIME_OFFSET)
+        return {
+            "drift_s": round(self._clock_drift) if self._clock_drift is not None else None,
+            "utc_offset_min": offset,
+        }
 
     # Commands
 

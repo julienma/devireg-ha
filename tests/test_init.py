@@ -174,6 +174,7 @@ async def test_setup_creates_entities(hass: HomeAssistant, socket_enabled) -> No
         thermostat_diag = diagnostics["thermostats"][0]
         assert thermostat_diag["connected"] is True
         assert thermostat_diag["connection"]["outages"] == 0
+        assert set(thermostat_diag["clock"]) == {"drift_s", "utc_offset_min"}
         assert diagnostics["grid"]["connections"] == 1
         assert thermostat_diag["name"] == "**REDACTED**"
         assert thermostat_diag["values"]["GLOBAL_SERIALNUMBER"] == "**REDACTED**"

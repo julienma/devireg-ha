@@ -42,3 +42,36 @@ async def test_counters_are_requested_on_connect_and_then_regularly(
     finally:
         await house.stop()
         await grid.stop()
+
+
+DIAGNOSTICS = (
+    Code.WIFI_DISCONNECT_COUNT,
+    Code.WIFI_ERROR_CODE,
+    Code.MDG_SERVER_DISCONNECT_COUNT,
+    Code.MDG_ERROR_CODE,
+    Code.MDG_PAIRING_COUNT,
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RESETS,
+    Code.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME,
+    Code.SYSTEM_MDG_CONNECT_ERROR,
+    Code.SYSTEM_TIME_OFFSET,
+)
+
+
+async def test_connectivity_figures_are_requested_with_the_counters(socket_enabled) -> None:
+    """Disconnection counts, restarts, error codes, pairings and clock offset, for diagnostics."""
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        async with asyncio.timeout(5):
+            while not any(
+                all(dominion.read_request(code) in message for code in DIAGNOSTICS)
+                for message in thermostat.received
+            ):
+                await asyncio.sleep(0.02)
+    finally:
+        await house.stop()
+        await grid.stop()

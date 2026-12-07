@@ -31,6 +31,7 @@ async def async_get_config_entry_diagnostics(
                 "peer_id": f"{t.peer_id[:8]}…",
                 "connected": t.connected,
                 "connection": t.connection_stats(),
+                "clock": t.clock_stats(),
                 "last_error": t.last_error,
                 "messages_received": t.messages_received,
                 "values": {code.name: value for code, value in t.values.items()},
