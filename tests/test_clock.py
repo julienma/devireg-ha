@@ -69,3 +69,13 @@ async def test_a_clock_not_set_yet_is_not_reported(socket_enabled, caplog) -> No
 
         assert t.clock_stats()["drift_s"] < 0
         assert not [r for r in caplog.records if r.levelno == logging.WARNING and "clock" in r.getMessage()]
+
+
+async def test_a_clock_back_at_2000_is_not_reported(socket_enabled, caplog) -> None:
+    """Right after a restart the clock reads 2000 until the thermostat gets the time."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (_house, thermostat, t):
+        received = t.messages_received
+        await thermostat.push(_tick(datetime(2000, 1, 1, tzinfo=UTC)))
+        await _wait_for_messages(t, received + 1)
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]

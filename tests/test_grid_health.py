@@ -160,12 +160,35 @@ async def test_malformed_grid_messages_are_ignored(socket_enabled) -> None:
     grid = FakeGrid(thermostat)
     client = await _connected_client(await grid.start())
     try:
-        for garbled in (b"\x05\xff", b"\x0b\x08", b"\x0c\xff"):  # truncated varints
+        for garbled in (b"\x05\xff", b"\x0c\xff"):  # pong, incoming call: truncated varints
             await grid.push(garbled)
         await asyncio.sleep(0.2)
         assert client.connected
         tunnel = await client.connect_to_peer(bytes.fromhex(thermostat.peer_id), "dominion-1.0")
         tunnel.close()
+    finally:
+        await client.close()
+        await grid.stop()
+
+
+async def test_a_garbled_call_reply_fails_the_call_at_once(socket_enabled) -> None:
+    """A reply that cannot be matched to its call would leave the call waiting out its timeout."""
+    from custom_components.devireg.sdg import SDGError
+
+    thermostat = FakeThermostat(b"")
+    grid = FakeGrid(thermostat)
+    client = await _connected_client(await grid.start())
+    try:
+        grid.mute = True  # the real reply never comes
+        call = asyncio.ensure_future(
+            client.connect_to_peer(bytes.fromhex(thermostat.peer_id), "dominion-1.0", timeout=10)
+        )
+        await asyncio.sleep(0.1)
+        await grid.push(b"\x0b\x08")  # REMOTE_REPLY with a truncated varint
+        async with asyncio.timeout(2):
+            with pytest.raises(SDGError):
+                await call
+        assert not client.connected
     finally:
         await client.close()
         await grid.stop()

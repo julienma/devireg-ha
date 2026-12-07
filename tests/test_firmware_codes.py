@@ -48,3 +48,10 @@ def test_codes_seen_on_hardware_have_names() -> None:
         (29705, "TESTANDPRODUCTION_UNCOMPENSATED_ROOM"),
     ):
         assert Code(value).name == name
+
+
+def test_error_codes_are_signed_shorts() -> None:
+    """The binding types them as 16-bit shorts: -1 must not read as 65535."""
+    for code in (Code.WIFI_ERROR_CODE, Code.MDG_ERROR_CODE):
+        kind = dominion.CODE_INFO[code][1]
+        assert dominion.decode_value(kind, b"\xff\xff") == -1, code.name

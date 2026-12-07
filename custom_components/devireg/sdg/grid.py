@@ -288,8 +288,14 @@ class Grid:
             return
         try:
             await self._handle_message(msg_type, body)
-        except (ValueError, TypeError) as err:
-            # Like OpenSDG: a garbled message is dropped, the grid is kept
+        except ValueError as err:
+            if msg_type in (MSG_REMOTE_REPLY, MSG_PAIR_REMOTE_REPLY):
+                # Cannot be matched to its call, which would otherwise wait out
+                # its timeout: fail the pending calls now with the grid
+                _LOGGER.info("Grid server %s sent a garbled call reply, closing", self._host())
+                await self._lost()
+                return
+            # Like OpenSDG: a garbled pong or incoming call is dropped, the grid is kept
             _LOGGER.debug("Ignoring malformed grid message %s (%s): %s", msg_type, err, body.hex())
 
     async def _handle_version(self, body: bytes) -> None:

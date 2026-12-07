@@ -475,8 +475,9 @@ class Thermostat:
         except (IndexError, ValueError):
             return
         self._clock_drift = drift = (clock - datetime.now(UTC)).total_seconds()
-        if self.values.get(Code.SYSTEM_TIME_ISVALID) is False:
-            # Not set yet (just restarted): not worth the one warning of the run
+        if self.values.get(Code.SYSTEM_TIME_ISVALID) is False or clock.year < 2020:
+            # Not set yet (just restarted, reads 2000 until it gets the time):
+            # not worth the one warning of the run
             return
         if abs(drift) > CLOCK_DRIFT_WARNING and not self._clock_warned:
             # Once per run: its weekly schedule runs at the wrong time
