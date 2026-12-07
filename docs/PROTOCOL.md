@@ -3,7 +3,7 @@
 A self-contained description of how this integration talks to Danfoss DEVIreg Smart thermostats,
 so that the protocol does not have to be reverse engineered again. It gathers what the original
 reverse engineering found (see [Sources](#11-sources)), what the official SecureDeviceGrid library
-documents, and what was observed on seven real thermostats (firmware 1.0.127, December 2026).
+documents, and what was observed on seven real thermostats (firmware 1.0.127, November–December 2026).
 
 Legend: **[ref]** = from the reference implementations or official docs, **[obs]** = observed on
 hardware, **[fork]** = a choice of this integration. Code pointers are to `custom_components/devireg/`.
@@ -76,7 +76,8 @@ ASCII prefix plus an 8-byte big-endian counter, or an 8-byte prefix plus 16 byte
 - **Certificate** (license key) at the end of the `VOCH` box: towards the **grid**, `01` (present) ‖
   `0B "certificate\0"` ‖ `80` ‖ 128 zero bytes, an empty license, as the original library sends it;
   towards a **peer**, a single `00`. The grid also accepts `VOCH` without it.
-- The server key received in `WELC` is not checked by OpenSDG nor by this fork. The official library is
+- The **grid server's** key received in `WELC` is not checked by OpenSDG nor by this fork (peer keys are,
+  by this fork only: section 3). The official library is
   configured with *trusted server keys* and pins them. Thermostat tunnels are still authenticated
   end to end by the thermostat's own key (section 3). **[ref][fork]**
 
@@ -91,7 +92,7 @@ handshake, sends one unencrypted message: **[ref]**
 | 0 | `FORWARD_REMOTE` (client →) | 1 magic `fixed32 F09D8C95`, 2 protocol major `1`, 3 minor `0`, 4 tunnel ID (bytes), 5 signature `"Mdg-NaCl/binary"` |
 | 1 | `FORWARD_HOLD` (→ client) | none; sometimes sent before the reply; ignore it |
 | 2 | `FORWARD_REPLY` (→ client) | 1 signature, must be `"Mdg-NaCl/binary"` |
-| 3 | `FORWARD_ERROR` (→ client) | 1 code: 1 server error, 2 syntax error, 3 bad token, 4 **peer timeout** (peer offline, or already two connections), 5 bad version |
+| 3 | `FORWARD_ERROR` (→ client) | 1 code: 1 server error, 2 syntax error, 3 bad token, 4 **peer timeout**, 5 bad version. Code 4 is seen when the peer is offline or already has two connections **[obs]** (not in the references) |
 
 After `FORWARD_REPLY` the normal handshake (`TELL` …) runs end to end with the peer: `WELC` carries the
 **peer's** long-term key. This fork checks it equals the peer ID it asked for, so a relay cannot hand it
@@ -121,20 +122,23 @@ Inside `MESG` packets on the grid connection, each message is `type (1 byte) ‖
 Session:
 1. Handshake, then the client sends `PROTOCOL_VERSION`; the server answers with its own, which
    must have the same magic and version 1.0.
-2. The client sends the first `PING` right away; the connection counts as up at the first `PONG`.
+2. The client sends the first `PING` as soon as the server's version is accepted; OpenSDG and this fork
+   count the connection as up at the first `PONG` (the Java port already at the server's version).
 3. `PING` every 30 s, mandatory or the server drops the connection. The original library ignores
    stray `PONG`s whose sequence is not the last one sent.
 
 Behaviour of this fork **[fork]** (`sdg/grid.py`), stricter than the references:
 - A missing `PONG` 20 s after a `PING`, a failed `PING`, or a `CALL_REMOTE` with no answer at all
   closes the grid; the next tunnel opens a new one. Neither OpenSDG nor the Java port detect a dead
-  grid; a half-open TCP connection could otherwise last a quarter of an hour.
+  grid; a half-open TCP connection could otherwise last until the operating system gives up on it
+  (typically many minutes; not measured).
 - A refusal (`result 1`, "code 1") keeps the grid: it means the peer is not on the grid right now
   (a thermostat reconnecting its own link). **[obs]** Refusals clear by themselves within 10 to 90 s.
 - Garbled `PONG` or `INCOMING_CALL`: ignored, grid kept (as OpenSDG). A garbled call reply cannot be
   matched to its call: the grid is closed, failing pending calls at once.
-- `INCOMING_CALL`: OpenSDG refuses (`result 0`), the Java port ignores it; this fork ignores it, as the
-  Java port pairs fine with the iOS app, and records the call for pairing diagnostics.
+- `INCOMING_CALL`: OpenSDG refuses (`result 0`), the Java port ignores it (logged as unhandled); this
+  fork ignores it like the Java port, reported to pair fine with the iOS app (not verified here), and
+  records the call for pairing diagnostics.
 
 **Grid servers.** The original libraries have four addresses; Danfoss runs eight (2026-11):
 `77.66.11.90`, `77.66.11.92`, `77.66.7.41`, `77.66.7.42`, `5.179.92.171`, `5.179.92.172`,
@@ -143,7 +147,8 @@ source of truth; the fork merges its answer with the built-in list and shuffles 
 
 ## 5. Pairing with a one-time code
 
-The app shows an OTP of at least 7 digits (non-digits are dropped). The **last 3 digits** never leave
+The app shows an OTP of at least 7 digits (non-digits are dropped; OpenSDG and this fork also reject 32
+digits or more, the official `MAX_OTP_BYTES`). The **last 3 digits** never leave
 the client (local part); the rest (at least 4 digits) goes to the grid. **[ref]** (official API:
 `LOCAL_PART_OTP_LEN 3`, `SERVER_PART_OTP_MIN_LEN 4`)
 
@@ -205,7 +210,9 @@ read:      01 ‖ class ‖ code ‖ 00
   quirk the app also works around). Only for `dominion-1.0`, only once per connection.
 - Message classes: 0 `DEVICEGLOBAL`, 1 `TESTANDPRODUCTION`, 2 `WIFI`, 3 `MDG`, 4 `SOFTWAREUPDATE`,
   5 `DOMINION_SYSTEM`, 6 `DOMINION_HEATING`, 7 `DOMINION_SCHEDULER`, 8 `DOMINION_LOGS`. A code belongs
-  to one class; requests must carry the right one.
+  to one class (the binding calls the class "kinda redundant"); send the right one. Whether the
+  thermostat rejects a wrong class is not known. `dominion.py` sends `DOMINION_SCHEDULER` for a code
+  missing from its `CODE_INFO`, so add a code there before reading or writing it.
 
 ### Data types (little-endian)
 
@@ -218,7 +225,7 @@ read:      01 ‖ class ‖ code ‖ 00
 | version | 16 bits: major = high byte, minor = low byte; firmware shown as `major.minor.build` with `GLOBAL_SOFTWAREBUILDREVISION` |
 | string, byte[] | length (1) ‖ data, in a **fixed-size field** padded with zeros; a never-set string may be all zeros |
 | datetime | 6 bytes, **UTC**: second, minute, hour (& 63), day \| (weekday << 5, Monday = 1 … Sunday = 7), month, year − 2000 |
-| interval | 14 bytes: valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6) |
+| interval | 14 bytes: valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6), as the binding and this fork write it (the binding's table lists `SCHEDULER_AWAY` as 15 bytes; the extra byte is not explained) |
 | wizard info | array: length `06` ‖ sensor type ‖ regulation type ‖ floor type ‖ room type ‖ output power / 25 W (255 = external relay) ‖ unknown (always 1) |
 
 Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-01 23:34:16 UTC.
@@ -247,9 +254,10 @@ configuring or fatal states, do not send mode commands.
 
 Setpoint of the current state: manual → `SETPOINT_MANUAL`, at home → `SETPOINT_COMFORT`, away →
 `SETPOINT_ECONOMY`, vacation → `SETPOINT_AWAY`, pause → `SETPOINT_FROST_PROTECTION`, override →
-`SETPOINT_TEMPORARY`. Changing the temperature while following the schedule is done like the app:
-write `SETPOINT_TEMPORARY` and command 6, which holds it until the next schedule period, instead of
-changing the comfort or economy setting of every day.
+`SETPOINT_TEMPORARY`. Changing the temperature while following the schedule is done as the app is
+reported to do (not in the references) **[fork]**: write `SETPOINT_TEMPORARY` and command 6, which
+holds it until the next schedule period, instead of changing the comfort or economy setting of every
+day.
 
 Other values: alarm bit field (`SYSTEM_ALARM_INFO`): 1 sensor disconnected, 2 short-circuited,
 4 overheat, 8 unrecoverable. Wizard: sensor type 0 Aube 10K, 1 Devi 15K, 2 Eberle 33K, 3 Ensto 47K,
@@ -258,8 +266,8 @@ Other values: alarm bit field (`SYSTEM_ALARM_INFO`): 1 sensor disconnected, 2 sh
 room, 3 bedroom. Pairing types: 2 field test, 4 test, 6 DEVI app, 8 Danfoss app.
 
 The regulated temperature is the floor reading for floor regulation, else the room reading. Energy is
-not metered: like the app, it is heater on-time (`SYSTEM_RUNTIME_INFO_RELAY_ON_TIME`, seconds) × the
-installed heater power.
+not metered: as the app is reported to do (not in the references) **[fork]**, it is heater on-time
+(`SYSTEM_RUNTIME_INFO_RELAY_ON_TIME`, seconds) × the installed heater power.
 
 **Weekly schedule** (not used by this fork; from another client, `narolski/devismart`, unverified
 here): up to 5 comfort periods per day, the rest of the day is economy. Each period is 2 bytes (start,
@@ -273,8 +281,9 @@ Generated from the openHAB binding's table (`DeviSmart.java`, commit `84dfea4`) 
 `dominion.py`. Repeated families are folded into their first code, marked `…`: `MDG_PAIRING_n_*`
 fields are at `base + 5 × n` for slots 0–9; `WIFI_SCAN_*_n` at `base + n`; the notification codes of
 the slots are not regular (slot 0 = 30476 / 30477, slots 2–9 = 30478 … 30493 in pairs, slot 1 = 30494 /
-30495). "Fork": *decoded* (with the type used), *written*, *named* (known, not decoded), *ignored on
-receive*, or empty (unknown to the fork, logged once at debug).
+30495). "Fork": *decoded* (with the type used), *written* (sent by an entity or a mode change; a code
+can be both), *named* (known, not decoded), *ignored on receive*, or empty (unknown to the fork, logged
+once at debug).
 
 | Class | Code | Name | Binding notes (length, type, meaning) | Fork | Observed (2026-12) |
 |---|---|---|---|---|---|
@@ -359,17 +368,17 @@ receive*, or empty (unknown to the fork, logged once at debug).
 | DOMINION_SYSTEM | 29234 | SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME | 4 int Total run time of the device. Does not reset on power off. | decoded (count) |  |
 | DOMINION_SYSTEM | 29235 | SYSTEM_RUNTIME_INFO_SYSTEM_RESETS | 4 ? Not used by the app, so difficult to understand. | decoded (count) |  |
 | DOMINION_SYSTEM | 29236 | SYSTEM_TIME_ISVALID | 1 boolean Self-descriptive. Reads 1 = true on my device. | decoded (bool) |  |
-| DOMINION_SYSTEM | 29237 | SYSTEM_TIME | 6 DateTime Current time | clock drift check | pushed every second |
+| DOMINION_SYSTEM | 29237 | SYSTEM_TIME | 6 DateTime Current time | decoded (datetime), clock drift check only | pushed every second |
 | DOMINION_SYSTEM | 29238 | SYSTEM_TIME_OFFSET | 2 short GMT offset in minutes | decoded (short) |  |
 | DOMINION_SYSTEM | 29239 | SYSTEM_WIZARD_INFO | 7 byte[] Technician setup data, serialized as array. See WizardInfo below. | decoded (wizard) |  |
 | DOMINION_SYSTEM | 29240 | SYSTEM_HEATING_INFO | 1 boolean Current relay state on / off | decoded (bool) |  |
 | DOMINION_SYSTEM | 29241 | SYSTEM_ALARM_INFO | 1 byte Error flags, see AlarmInfo | decoded (byte) |  |
-| DOMINION_SYSTEM | 29242 | SYSTEM_WINDOW_OPEN | 1 boolean Window open detection enable / disable | decoded (bool) |  |
+| DOMINION_SYSTEM | 29242 | SYSTEM_WINDOW_OPEN | 1 boolean Window open detection enable / disable | decoded (bool), written |  |
 | DOMINION_SYSTEM | 29243 | SYSTEM_INFO_FLOOR_SENSOR_CONNECTED | 1 boolean Floor sensor connection status | decoded (bool) |  |
-| DOMINION_SYSTEM | 29244 | SYSTEM_INFO_FORECAST_ENABLED | 1 boolean Forecast mode enable / disable | decoded (bool) |  |
+| DOMINION_SYSTEM | 29244 | SYSTEM_INFO_FORECAST_ENABLED | 1 boolean Forecast mode enable / disable | decoded (bool), written |  |
 | DOMINION_SYSTEM | 29245 | SYSTEM_INFO_BREAKOUT | 1 boolean true if breakout tab has been removed | decoded (bool) |  |
 | DOMINION_SYSTEM | 29246 | SYSTEM_INFO_WINDOW_OPEN_DETECTION | 1 boolean Window open detected (if enabled) | decoded (bool) |  |
-| DOMINION_SYSTEM | 29247 | SYSTEM_UI_BRIGTHNESS | 1 byte Display brightness 10 - 100 | decoded (byte) |  |
+| DOMINION_SYSTEM | 29247 | SYSTEM_UI_BRIGTHNESS | 1 byte Display brightness 10 - 100 | decoded (byte), written |  |
 | DOMINION_SYSTEM | 29248 | SYSTEM_UI_SCREEN_OFF | 1 byte Perhaps display off timeout ? |  |  |
 | DOMINION_SYSTEM | 29249 | SYSTEM_LOCAL_CONFIRM_REQUEST | 1 ? ? |  |  |
 | DOMINION_SYSTEM | 29250 | SYSTEM_ROOM_NAME | 33 String Room name for this thermostat | decoded (string) |  |
@@ -390,7 +399,7 @@ receive*, or empty (unknown to the fork, logged once at debug).
 | DOMINION_SYSTEM | 29265 | NVM_HOME_EARLY |  |  |  |
 | DOMINION_SYSTEM | 29266 | NVM_CREDENTIALS |  |  |  |
 | DOMINION_SYSTEM | 29267 | NVM_DEFAULT_HEATCONTROLLER_INTEGRATORS |  |  |  |
-| DOMINION_SYSTEM | 29268 | SYSTEM_UI_SAFETY_LOCK |  | decoded (bool) |  |
+| DOMINION_SYSTEM | 29268 | SYSTEM_UI_SAFETY_LOCK |  | decoded (bool), written |  |
 | DOMINION_SYSTEM | 29269 | NVM_CONSUMPTION_HISTORY |  |  |  |
 | DOMINION_SYSTEM | 29270 | NVM_POWER_CONSUMPTION_HISTORY_LAST_SAVED_DAY |  |  |  |
 | DOMINION_SYSTEM | 29271 | SYSTEM_MDG_CONNECT_PROGRESS |  | named | pushed with the flag above (value 4) |
@@ -402,20 +411,20 @@ receive*, or empty (unknown to the fork, logged once at debug).
 | DOMINION_HEATING | 29297 | HEATING_TEMPERATURE_BOTTOM | 2 decimal Unknown | named | pushed every ~20 s with room/floor |
 | DOMINION_HEATING | 29298 | HEATING_TEMPERATURE_FLOOR | 2 decimal Current floor temperature reading | decoded (decimal) | pushed every ~20 s, hundredths |
 | DOMINION_HEATING | 29299 | HEATING_TEMPERATURE_ROOM | 2 decimal Current room temperature reading | decoded (decimal) | pushed every ~20 s, hundredths |
-| DOMINION_HEATING | 29300 | HEATING_LOW_TEMPERATURE_WARNING | 2 decimal Setting for "low temperature" push notification | decoded (decimal) |  |
+| DOMINION_HEATING | 29300 | HEATING_LOW_TEMPERATURE_WARNING | 2 decimal Setting for "low temperature" push notification | decoded (decimal), written |  |
 | DOMINION_HEATING | 29301 | HEATING_LOW_TEMPERATURE_WARNING_THRESHOLD | 2 decimal Unclear. Set to 1 on my device. |  |  |
 | DOMINION_SCHEDULER | 29328 | SCHEDULER_CONTROL_INFO | 1 byte Current control mode. See ControlState values below. | decoded (byte) |  |
-| DOMINION_SCHEDULER | 29329 | SCHEDULER_CONTROL_MODE | 1 byte Mode change request; shows last command on read. See ControlMode values below | written |  |
-| DOMINION_SCHEDULER | 29330 | SCHEDULER_SETPOINT_COMFORT | 2 decimal Temperature setting for "At home" period | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29331 | SCHEDULER_SETPOINT_ECONOMY | 2 decimal Temperature setting for "Away/asleep" period | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29332 | SCHEDULER_SETPOINT_MANUAL | 2 decimal Manual mode temperature setting | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29333 | SCHEDULER_SETPOINT_AWAY | 2 decimal Vacation mode temperature setting | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29334 | SCHEDULER_SETPOINT_FROST_PROTECTION | 2 decimal Frost protection temperature setting | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29335 | SCHEDULER_SETPOINT_FLOOR_COMFORT | 2 decimal Minimal floor temperature setting | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29336 | SCHEDULER_SETPOINT_FLOOR_COMFORT_ENABLED | 1 boolean Enable keeping minimal floor temperature | decoded (bool) |  |
-| DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal) |  |
-| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool) |  |
+| DOMINION_SCHEDULER | 29329 | SCHEDULER_CONTROL_MODE | 1 byte Mode change request; shows last command on read. See ControlMode values below | decoded (byte), written |  |
+| DOMINION_SCHEDULER | 29330 | SCHEDULER_SETPOINT_COMFORT | 2 decimal Temperature setting for "At home" period | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29331 | SCHEDULER_SETPOINT_ECONOMY | 2 decimal Temperature setting for "Away/asleep" period | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29332 | SCHEDULER_SETPOINT_MANUAL | 2 decimal Manual mode temperature setting | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29333 | SCHEDULER_SETPOINT_AWAY | 2 decimal Vacation mode temperature setting | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29334 | SCHEDULER_SETPOINT_FROST_PROTECTION | 2 decimal Frost protection temperature setting | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29335 | SCHEDULER_SETPOINT_FLOOR_COMFORT | 2 decimal Minimal floor temperature setting | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29336 | SCHEDULER_SETPOINT_FLOOR_COMFORT_ENABLED | 1 boolean Enable keeping minimal floor temperature | decoded (bool), written |  |
+| DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written |  |
+| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written |  |
 | DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | written |  |
 | DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
 | DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |
@@ -429,7 +438,9 @@ receive*, or empty (unknown to the fork, logged once at debug).
 
 - **Two connections per thermostat** at most (for example the app and one client); a third call gets
   `FORWARD_ERROR` 4. Never run two clients with the same identity at once: they disconnect each other.
-- **10 sharing slots** per thermostat; each pairing uses one. Importing an existing identity reuses its slot.
+  **[obs]** (not in the references)
+- **10 sharing slots** per thermostat (`MDG_PAIRING_0` … `9`, binding notes); each pairing uses one.
+  Importing an existing identity reuses its slot.
 - **Idle tunnels are closed after 60 s** (official docs). Thermostats push data every second anyway;
   the fork reads a value after 15 s of silence and reconnects after 30 s.
 - **What thermostats push** [obs]: their clock and runtime stats every second; the cloud flag (flipping)
@@ -439,12 +450,14 @@ receive*, or empty (unknown to the fork, logged once at debug).
 - **Thermostats briefly leave the grid** [obs]: some thermostats drop their own cloud link several times
   a day ("connection closed by peer", then code 1 refusals for 10–90 s). Real outages last 25–80 s.
 - **No local control.** The official library can call a peer on the LAN (`mdg_place_call_local`), but
-  a device accepts unpaired local callers only in bootstrap / access-point mode (protocol `wifi-bootstrap`
-  during commissioning). Tried in 2026-12 [obs]: a thermostat does not open with `TELL` to a fake local
-  grid, it sends a `HELO` encrypted to the grid key it already knows and hangs up whatever the answer;
-  its 1000 most common TCP ports are closed.
-- **Clock**: thermostats keep UTC (`SYSTEM_TIME`) plus a UTC offset in minutes (`SYSTEM_TIME_OFFSET`);
-  the schedule runs on that local time. After a restart the clock may read 2000 until it is set.
+  its docs only describe unpaired local callers for bootstrap / access-point mode (the DEVIComm demo
+  uses protocol `wifi-bootstrap`, "DeviSmart app uses this when connecting locally"). Tried in 2026-12
+  [obs]: a thermostat does not open with `TELL` to a fake local grid, it sends a `HELO` encrypted to
+  the grid key it already knows and hangs up whatever the answer; its 1000 most common TCP ports are
+  closed.
+- **Clock**: thermostats keep UTC (`SYSTEM_TIME`) plus a UTC offset in minutes (`SYSTEM_TIME_OFFSET`)
+  **[ref]**; the schedule presumably runs on that local time (not verified). After a restart the clock
+  may read 2000 until it is set **[obs]**.
 
 ## 10. Things never to do
 
@@ -463,12 +476,13 @@ receive*, or empty (unknown to the fork, logged once at debug).
 
 | Repository | What | Commit |
 |---|---|---|
-| [Sonic-Amiga/opensdg](https://github.com/Sonic-Amiga/opensdg) | The original reverse engineering: C client library (Pavel Fedin), GPL-3.0; `library/tunnel_protocol.h`, `control_protocol.proto`, `grid.c`, `peer.c` | `dd564d6` (v1.0.3, 2021-08-06) |
-| [Sonic-Amiga/opensdg-java](https://github.com/Sonic-Amiga/opensdg-java) | Java port, used through openHAB by the Devismart MQTT add-on | `8b5f8ed` (2023-08-19) |
+| [Sonic-Amiga/opensdg](https://github.com/Sonic-Amiga/opensdg) | The original reverse engineering: C client library (Pavel Fedin), GPL-3.0; `library/tunnel_protocol.h`, `control_protocol.proto`, `grid.c`, `peer.c`; house configuration request in `testapp/devismart_config.c` | `dd564d6` (v1.0.3, 2021-08-06) |
+| [Sonic-Amiga/opensdg-java](https://github.com/Sonic-Amiga/opensdg-java) | Java port (`GridConnection.java`, `PeerConnection.java`: first-byte quirk), used through openHAB by the Devismart MQTT add-on | `8b5f8ed` (2023-08-19) |
 | [Sonic-Amiga/org.openhab.binding.devireg](https://github.com/Sonic-Amiga/org.openhab.binding.devireg) | openHAB binding: Dominion packets (`Dominion.java`), code table with notes (`DeviSmart.java`), mode logic (`DeviRegHandler.java`) | `84dfea4` (2023-08-19) |
 | [Sonic-Amiga/DEVIComm](https://github.com/Sonic-Amiga/DEVIComm) | Fork of [trifork/secure-device-grid](https://github.com/trifork/secure-device-grid), Trifork's official demo: `mdglib` headers and API docs (`doc/Peer-module-API-C.html`), local call with `wifi-bootstrap` | `0c5bdac` (2021-08-20) |
 | [narolski/devismart](https://github.com/narolski/devismart) | Another Python client (no license; facts only): weekly schedule format | 2026-09-12 |
 | [infestdead/devireg-ha](https://github.com/infestdead/devireg-ha) | Upstream of this fork: Python port of OpenSDG, fake server for tests | v0.1.6 |
 
 Hardware observations come from the debug logs of seven DEVIreg Smart thermostats (firmware 1.0.127)
-and the Devismart MQTT add-on logs, November–December 2026.
+and the Devismart MQTT add-on logs, November–December 2026. The first four repositories were checked
+at the commits listed; `narolski/devismart` and the upstream were not re-checked for this document.
