@@ -455,8 +455,6 @@ class Thermostat:
                 continue
             if known in dominion.IGNORED:
                 continue
-            if known is Code.SCHEDULER_SETPOINT_TEMPORARY:
-                self._sent_temporary = None
             if known not in dominion.CODE_INFO:
                 # Named but not used (or write-only, such as SCHEDULER_AWAY)
                 self._log_once(code, f"{known.name}, not decoded", payload)
@@ -467,6 +465,9 @@ class Thermostat:
             except (IndexError, ValueError):
                 _LOGGER.debug("Bad payload for %s: %s", known.name, payload.hex())
                 continue
+            if known is Code.SCHEDULER_SETPOINT_TEMPORARY:
+                # Read back: values is up to date again (not on a bad payload)
+                self._sent_temporary = None
             if self.values.get(known) != value:
                 self.values[known] = value
                 changed = True
@@ -549,19 +550,25 @@ class Thermostat:
             # own overrides: the other way round, the thermostat's screen shows
             # the period setpoint and saves it as the override as soon as
             # someone looks at the setpoint on the thermostat.
-            await self._send(
-                dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
-                + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temperature),
-                (Code.SCHEDULER_SETPOINT_TEMPORARY, Code.SCHEDULER_CONTROL_INFO),
-            )
-            self._sent_temporary = temperature
+            code = Code.SCHEDULER_SETPOINT_TEMPORARY
+            data = dominion.write_byte(
+                Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON
+            ) + dominion.write_decimal(code, temperature)
+        else:
+            code = STATE_SETPOINT.get(state, Code.SCHEDULER_SETPOINT_MANUAL)
+            data = dominion.write_decimal(code, temperature)
+        read_back = (code, Code.SCHEDULER_CONTROL_INFO)
+        if code is not Code.SCHEDULER_SETPOINT_TEMPORARY:
+            await self._send(data, read_back)
             return
-        code = STATE_SETPOINT.get(state, Code.SCHEDULER_SETPOINT_MANUAL)
-        await self._send(
-            dominion.write_decimal(code, temperature), (code, Code.SCHEDULER_CONTROL_INFO)
-        )
-        if code is Code.SCHEDULER_SETPOINT_TEMPORARY:
-            self._sent_temporary = temperature
+        # Noted before sending, so a read-back handled during the send clears
+        # it; forgotten again if the setpoint was not sent
+        previous, self._sent_temporary = self._sent_temporary, temperature
+        try:
+            await self._send(data, read_back)
+        except BaseException:
+            self._sent_temporary = previous
+            raise
 
     async def set_mode(self, mode: str) -> None:
         """Switch control mode, cancelling 'special' modes first.

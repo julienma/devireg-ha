@@ -248,9 +248,10 @@ Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-0
 
 Changing mode (`api.py`, `set_mode`) **[fork]**: first leave a special state (vacation: write
 `SCHEDULER_AWAY` with both dates invalid and `SCHEDULER_AWAY_ISPLANNED = false`; pause: command 5; off:
-command 3; override: command 7), then send the new mode (manual 1, schedule 0, override 6, pause 4, off 2,
-vacation: `SCHEDULER_AWAY` cleared and `SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). In
-configuring or fatal states, do not send mode commands.
+command 3; override: command 7), then send the new mode (manual 1, schedule 0, override 6 followed by
+the last known `SETPOINT_TEMPORARY` (see below), pause 4, off 2, vacation: `SCHEDULER_AWAY` cleared and
+`SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). In configuring or fatal states, do not send mode
+commands.
 
 What the app does **[obs]** (debug logs, December 2026):
 - **Leaving pause or vacation**, it only writes the end (command 5; or `SCHEDULER_AWAY` with both dates
