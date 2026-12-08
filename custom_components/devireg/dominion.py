@@ -263,9 +263,25 @@ def decode_value(kind: str, payload: bytes) -> Any:
     raise ValueError(kind)
 
 
+# Message class of named codes that are not decoded (written only, or only named)
+_CLASS_ONLY: dict[Code, MsgClass] = {
+    Code.SCHEDULER_AWAY: MsgClass.DOMINION_SCHEDULER,
+    Code.SYSTEM_TIME: MsgClass.DOMINION_SYSTEM,
+    Code.NVM_RUNTIME_STATS: MsgClass.DOMINION_SYSTEM,
+    Code.SYSTEM_MDG_CONNECT_PROGRESS: MsgClass.DOMINION_SYSTEM,
+    Code.HEATING_TEMPERATURE_TOP: MsgClass.DOMINION_HEATING,
+    Code.HEATING_TEMPERATURE_BOTTOM: MsgClass.DOMINION_HEATING,
+    Code.TESTANDPRODUCTION_UNCOMPENSATED_ROOM: MsgClass.TESTANDPRODUCTION,
+}
+
+
+def message_class(code: Code) -> MsgClass:
+    """The class a request for this code must carry; no default, so none is guessed."""
+    return CODE_INFO[code][0] if code in CODE_INFO else _CLASS_ONLY[code]
+
+
 def _header(code: Code, payload: bytes) -> bytes:
-    msg_class = CODE_INFO[code][0] if code in CODE_INFO else MsgClass.DOMINION_SCHEDULER
-    return bytes([msg_class]) + code.to_bytes(2, "little") + bytes([len(payload)]) + payload
+    return bytes([message_class(code)]) + code.to_bytes(2, "little") + bytes([len(payload)]) + payload
 
 
 def read_request(code: Code) -> bytes:

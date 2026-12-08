@@ -211,8 +211,9 @@ read:      01 ‖ class ‖ code ‖ 00
 - Message classes: 0 `DEVICEGLOBAL`, 1 `TESTANDPRODUCTION`, 2 `WIFI`, 3 `MDG`, 4 `SOFTWAREUPDATE`,
   5 `DOMINION_SYSTEM`, 6 `DOMINION_HEATING`, 7 `DOMINION_SCHEDULER`, 8 `DOMINION_LOGS`. A code belongs
   to one class (the binding calls the class "kinda redundant"); send the right one. Whether the
-  thermostat rejects a wrong class is not known. `dominion.py` sends `DOMINION_SCHEDULER` for a code
-  missing from its `CODE_INFO`, so add a code there before reading or writing it.
+  thermostat rejects a wrong class is not known. `dominion.message_class` gives the class of every
+  named code, from `CODE_INFO` or, for codes not decoded, `_CLASS_ONLY`; a code in neither raises
+  instead of being sent with a guessed class.
 
 ### Data types (little-endian)
 

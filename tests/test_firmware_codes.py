@@ -55,3 +55,16 @@ def test_error_codes_are_signed_shorts() -> None:
     for code in (Code.WIFI_ERROR_CODE, Code.MDG_ERROR_CODE):
         kind = dominion.CODE_INFO[code][1]
         assert dominion.decode_value(kind, b"\xff\xff") == -1, code.name
+
+
+def test_every_named_code_has_its_message_class() -> None:
+    """A request carries the class: no named code may fall back to a default one."""
+    for code in Code:
+        assert dominion.message_class(code) in MsgClass, code.name
+    assert dominion.read_request(Code.SYSTEM_TIME)[1] == MsgClass.DOMINION_SYSTEM
+    assert dominion.read_request(Code.HEATING_TEMPERATURE_TOP)[1] == MsgClass.DOMINION_HEATING
+    assert (
+        dominion.read_request(Code.TESTANDPRODUCTION_UNCOMPENSATED_ROOM)[1]
+        == MsgClass.TESTANDPRODUCTION
+    )
+    assert dominion.write_away_cleared()[1] == MsgClass.DOMINION_SCHEDULER
