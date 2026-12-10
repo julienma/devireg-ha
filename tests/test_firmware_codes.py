@@ -68,3 +68,23 @@ def test_every_named_code_has_its_message_class() -> None:
         == MsgClass.TESTANDPRODUCTION
     )
     assert dominion.write_away_cleared()[1] == MsgClass.DOMINION_SCHEDULER
+
+
+def test_scheduler_mode_copy_is_decoded() -> None:
+    """NVM_SCHEDULER_MODE: base mode (1 = manual), state, previous state, unknown."""
+    assert dominion.CODE_INFO[Code.NVM_SCHEDULER_MODE] == (
+        dominion.MsgClass.DOMINION_SYSTEM,
+        dominion.SCHEDULER_MODE,
+    )
+    # Seen on hardware: paused from manual mode
+    assert dominion.decode_value(dominion.SCHEDULER_MODE, bytes.fromhex("01060101")) == {
+        "manual": True,
+        "state": 6,
+        "previous": 1,
+    }
+    # Seen on hardware: off from the economy period of the schedule
+    assert dominion.decode_value(dominion.SCHEDULER_MODE, bytes.fromhex("00070301")) == {
+        "manual": False,
+        "state": 7,
+        "previous": 3,
+    }

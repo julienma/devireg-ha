@@ -46,6 +46,8 @@ class Code(IntEnum):
     SYSTEM_UI_BRIGTHNESS = 29247
     SYSTEM_ROOM_NAME = 29250
     SYSTEM_HOUSE_NAME = 29251
+    # Stored copy of the mode, written on some transitions only (see decode_value)
+    NVM_SCHEDULER_MODE = 29260
     SYSTEM_UI_SAFETY_LOCK = 29268
     HEATING_TEMPERATURE_FLOOR = 29298
     HEATING_TEMPERATURE_ROOM = 29299
@@ -137,6 +139,12 @@ WIZARD = "wizard"
 COUNT = "count"
 # Seconds, minutes, hours, day | weekday << 5, month, year - 2000, in UTC
 DATETIME = "datetime"
+# NVM_SCHEDULER_MODE, 4 bytes, observed (no other client decodes it): base mode
+# (0 schedule, 1 manual), state, previous state, unknown (always 1 so far).
+# Written on thermostat start, off and pause on/off, and pushed then and on
+# every connection; not on a return to the schedule nor on period changes,
+# so it is only current when its state is the current state.
+SCHEDULER_MODE = "scheduler_mode"
 
 # regulationType values
 REGULATION_ROOM = 0
@@ -158,6 +166,7 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.SYSTEM_RUNTIME_INFO_RELAY_COUNT: (MsgClass.DOMINION_SYSTEM, UINT),
     Code.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME: (MsgClass.DOMINION_SYSTEM, UINT),
     Code.SYSTEM_WIZARD_INFO: (MsgClass.DOMINION_SYSTEM, WIZARD),
+    Code.NVM_SCHEDULER_MODE: (MsgClass.DOMINION_SYSTEM, SCHEDULER_MODE),
     Code.SYSTEM_HEATING_INFO: (MsgClass.DOMINION_SYSTEM, BOOL),
     Code.SYSTEM_ALARM_INFO: (MsgClass.DOMINION_SYSTEM, BYTE),
     Code.SYSTEM_WINDOW_OPEN: (MsgClass.DOMINION_SYSTEM, BOOL),
@@ -260,6 +269,8 @@ def decode_value(kind: str, payload: bytes) -> Any:
             "room_type": payload[4],
             "output_power": None if power == EXTERNAL_RELAY else power * POWER_SCALE,
         }
+    if kind == SCHEDULER_MODE:
+        return {"manual": payload[0] == 1, "state": payload[1], "previous": payload[2]}
     raise ValueError(kind)
 
 
