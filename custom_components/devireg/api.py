@@ -314,8 +314,6 @@ class Thermostat:
         self._clock_drift: float | None = None
         self._connected_at = 0.0
         self._clock_warned = False
-        # Override setpoint written but not read back yet, newer than values
-        self._sent_temporary: float | None = None
         self._tunnel = None
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -446,7 +444,6 @@ class Thermostat:
         # A drift, or a clock validity, from before the outage says nothing
         # about the clock now (the thermostat may have restarted)
         self._clock_drift = None
-        self._sent_temporary = None
         self.values.pop(Code.SYSTEM_TIME_ISVALID, None)
         if self.connected:
             self.connected = False
@@ -585,9 +582,6 @@ class Thermostat:
             except (IndexError, ValueError):
                 _LOGGER.debug("Bad payload for %s: %s", known.name, payload.hex())
                 continue
-            if known is Code.SCHEDULER_SETPOINT_TEMPORARY:
-                # Read back: values is up to date again (not on a bad payload)
-                self._sent_temporary = None
             if self.values.get(known) != value:
                 self.values[known] = value
                 changed = True
@@ -679,67 +673,17 @@ class Thermostat:
         else:
             code = STATE_SETPOINT.get(state, Code.SCHEDULER_SETPOINT_MANUAL)
             data = dominion.write_decimal(code, temperature)
-        read_back = (code, Code.SCHEDULER_CONTROL_INFO)
-        if code is not Code.SCHEDULER_SETPOINT_TEMPORARY:
-            await self._send(data, read_back)
-            return
-        # Noted before sending, so a read-back handled during the send clears
-        # it; forgotten again if the setpoint was not sent
-        previous, self._sent_temporary = self._sent_temporary, temperature
-        try:
-            await self._send(data, read_back)
-        except BaseException:
-            self._sent_temporary = previous
-            raise
+        await self._send(data, (code, Code.SCHEDULER_CONTROL_INFO))
 
     async def set_mode(self, mode: str) -> None:
-        """Switch control mode, cancelling 'special' modes first.
-
-        Unlike the app, which only ends a pause or a vacation and lets the
-        thermostat go back to its previous mode, the requested mode is forced.
-        """
-        state = self.control_state
-        if state in (None, ControlState.CONFIGURING, ControlState.FATAL):
-            raise DeviRegError(f"{self.name} cannot change mode right now")
-        if STATE_TO_MODE.get(state) == mode:
+        """Change mode the way the app does (see mode_commands)."""
+        comfort = self.values.get(Code.SCHEDULER_SETPOINT_COMFORT)
+        out = mode_commands(self.control_state, self.base_mode, mode, comfort)
+        if not out:
             return
-
-        out = b""
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
-        if state is ControlState.VACATION:
-            out += dominion.write_away_cleared()
-            out += dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, False)
-        elif state is ControlState.PAUSE:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
-        elif state is ControlState.OFF:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_OFF)
-        elif state is ControlState.AT_HOME_OVERRIDE:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
-
-        if mode == MODE_MANUAL:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_OFF)
-        elif mode == MODE_SCHEDULE:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_ON)
-        elif mode == MODE_OVERRIDE:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
-            # Rewrite the override setpoint after the mode, or the thermostat's
-            # screen keeps showing the period setpoint (see set_target_temperature).
-            # A setpoint just sent and not read back yet is newer than the values
-            temporary = self._sent_temporary
-            if temporary is None:
-                temporary = self.values.get(Code.SCHEDULER_SETPOINT_TEMPORARY)
-            if temporary is not None:
-                out += dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, temporary)
-                read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
-        elif mode == MODE_VACATION:
-            out += dominion.write_away_cleared()
-            out += dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, True)
-        elif mode == MODE_PAUSE:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_ON)
-        elif mode == MODE_OFF:
-            out += dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_ON)
-        else:
-            raise ValueError(mode)
+        if mode == MODE_OVERRIDE and comfort is not None:
+            read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
         await self._send(out, read_back)
 
 

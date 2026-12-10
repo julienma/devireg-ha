@@ -6,7 +6,13 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from custom_components.devireg import dominion
-from custom_components.devireg.api import MODE_MANUAL, MODE_OVERRIDE, DeviRegHouse, Room
+from custom_components.devireg.api import (
+    MODE_MANUAL,
+    MODE_NONE,
+    MODE_OVERRIDE,
+    DeviRegHouse,
+    Room,
+)
 from custom_components.devireg.dominion import Code, ControlMode, ControlState
 from custom_components.devireg.sdg import generate_private_key
 
@@ -59,45 +65,49 @@ async def test_a_temporary_override_reads_back_its_setpoint_and_the_state(socket
         ) + read(Code.SCHEDULER_CONTROL_INFO)
 
 
-async def test_an_override_preset_rewrites_the_known_setpoint_after_the_mode(socket_enabled) -> None:
-    temporary = _packet(Code.SCHEDULER_SETPOINT_TEMPORARY, (1900).to_bytes(2, "little"))
-    async with thermostat_in(ControlState.AT_HOME, temporary) as (thermostat, fake):
-        async with asyncio.timeout(5):
-            while thermostat.get(Code.SCHEDULER_SETPOINT_TEMPORARY) is None:
-                await asyncio.sleep(0.01)
+COMFORT_21 = _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2100).to_bytes(2, "little"))
+
+
+async def test_an_override_preset_writes_the_comfort_setpoint_after_the_mode(
+    socket_enabled,
+) -> None:
+    """Like the app's 'Chez vous ?': comfort until the next period."""
+    async with thermostat_in(ControlState.AWAY, COMFORT_21) as (thermostat, fake):
         await thermostat.set_mode(MODE_OVERRIDE)
         write = dominion.write_byte(
             Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON
-        ) + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 19)
+        ) + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 21)
         assert await fake.message_starting_with(write) == write + read(
             Code.SCHEDULER_CONTROL_INFO
         ) + read(Code.SCHEDULER_AWAY_ISPLANNED) + read(Code.SCHEDULER_SETPOINT_TEMPORARY)
 
 
-async def test_an_override_preset_keeps_a_setpoint_not_read_back_yet(socket_enabled) -> None:
-    temporary = _packet(Code.SCHEDULER_SETPOINT_TEMPORARY, (1900).to_bytes(2, "little"))
-    async with thermostat_in(ControlState.AT_HOME, temporary) as (thermostat, fake):
-        async with asyncio.timeout(5):
-            while thermostat.get(Code.SCHEDULER_SETPOINT_TEMPORARY) is None:
-                await asyncio.sleep(0.01)
-        # The fake never answers the read-back: the state still says AT_HOME
-        await thermostat.set_target_temperature(22)
-        await thermostat.set_mode(MODE_OVERRIDE)
-        write = dominion.write_byte(
-            Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON
-        ) + dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, 22)
-        assert await fake.message_starting_with(write + read(Code.SCHEDULER_CONTROL_INFO))
-
-
-async def test_an_override_preset_without_a_known_setpoint_only_switches_mode(
+async def test_an_override_preset_without_a_known_comfort_only_switches_mode(
     socket_enabled,
 ) -> None:
-    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+    async with thermostat_in(ControlState.AWAY) as (thermostat, fake):
         await thermostat.set_mode(MODE_OVERRIDE)
         write = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_ON)
         assert await fake.message_starting_with(write) == write + read(
             Code.SCHEDULER_CONTROL_INFO
         ) + read(Code.SCHEDULER_AWAY_ISPLANNED)
+
+
+async def test_none_ends_a_pause_only(socket_enabled) -> None:
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        await thermostat.set_mode(MODE_NONE)
+        write = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        assert await fake.message_starting_with(write) == write + read(
+            Code.SCHEDULER_CONTROL_INFO
+        ) + read(Code.SCHEDULER_AWAY_ISPLANNED)
+
+
+async def test_nothing_is_sent_when_there_is_nothing_to_do(socket_enabled) -> None:
+    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+        await thermostat.set_mode(MODE_NONE)
+        await asyncio.sleep(0.1)
+        # Reads (counters at connection) start with 1, writes with 0
+        assert [m for m in fake.received if m[:1] == b"\x00"] == []
 
 
 async def test_a_manual_setpoint_reads_back_the_setpoint_and_the_state(socket_enabled) -> None:
