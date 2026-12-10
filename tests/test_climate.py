@@ -6,9 +6,9 @@ import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
-import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.devireg import api, dominion

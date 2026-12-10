@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import os
 
-import pytest
-
 from nacl.bindings import crypto_secretbox
+import pytest
 
 from custom_components.devireg import dominion
 from custom_components.devireg.api import DeviRegHouse, Room
 from custom_components.devireg.dominion import Code, ControlState
-from custom_components.devireg.sdg import Grid, ProtocolError, generate_private_key, proto
-from custom_components.devireg.sdg import grid as grid_module
+from custom_components.devireg.sdg import (
+    Grid,
+    ProtocolError,
+    generate_private_key,
+    grid as grid_module,
+    proto,
+)
 from custom_components.devireg.sdg.crypto import xsalsa20_xor
 
 from .fake_sdg import FakeGrid, FakePhone, FakeThermostat

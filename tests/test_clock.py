@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime, timedelta
+import logging
 
 from custom_components.devireg import api
 from custom_components.devireg.dominion import MsgClass

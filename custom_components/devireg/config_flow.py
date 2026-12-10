@@ -7,10 +7,9 @@ import logging
 import re
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
+import voluptuous as vol
 
 from .api import AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, Room, pair
 from .const import (

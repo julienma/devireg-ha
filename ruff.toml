@@ -1,0 +1,19 @@
+# Lint settings for the style already in place (ruff's default rules; no
+# formatter). Home Assistant has no style requirement for custom integrations;
+# imports are sorted the way Home Assistant core sorts them.
+line-length = 100
+# Oldest Home Assistant supported (hacs.json) runs Python 3.12
+target-version = "py312"
+
+[lint]
+ignore = [
+  # Entity attributes such as _attr_hvac_modes are class-level lists, as in
+  # Home Assistant core, which ignores this rule too
+  "RUF012",
+]
+
+[lint.isort]
+force-sort-within-sections = true
+known-first-party = ["custom_components", "tests"]
+combine-as-imports = true
+split-on-trailing-comma = false

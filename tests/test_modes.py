@@ -18,9 +18,7 @@ from custom_components.devireg.api import (
     RefusedError,
     mode_commands,
 )
-from custom_components.devireg.dominion import Code
-from custom_components.devireg.dominion import ControlMode as M
-from custom_components.devireg.dominion import ControlState as S
+from custom_components.devireg.dominion import Code, ControlMode as M, ControlState as S
 
 COMFORT = 21.0
 

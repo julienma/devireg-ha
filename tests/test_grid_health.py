@@ -6,8 +6,7 @@ import asyncio
 
 import pytest
 
-from custom_components.devireg.sdg import Grid, generate_private_key
-from custom_components.devireg.sdg import grid as grid_module
+from custom_components.devireg.sdg import Grid, generate_private_key, grid as grid_module
 
 from .fake_sdg import FakeGrid, FakeThermostat
 
