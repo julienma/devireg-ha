@@ -43,11 +43,16 @@
   "entity": {
     "climate": {
       "thermostat": {
+        "state": {
+          "auto": "Auto",
+          "heat": "Manuel",
+          "off": "Arrêt"
+        },
         "state_attributes": {
           "preset_mode": {
             "state": {
               "none": "Aucun",
-              "home": "À la maison (jusqu'à la prochaine plage)",
+              "home": "Confort jusqu'à la prochaine plage",
               "away": "Vacances",
               "frost_protection": "Pause (hors-gel)"
             }

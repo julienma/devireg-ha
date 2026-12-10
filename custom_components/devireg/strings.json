@@ -43,11 +43,16 @@
   "entity": {
     "climate": {
       "thermostat": {
+        "state": {
+          "auto": "Auto",
+          "heat": "Manual",
+          "off": "Off"
+        },
         "state_attributes": {
           "preset_mode": {
             "state": {
               "none": "None",
-              "home": "At home (until next period)",
+              "home": "Comfort until the next period",
               "away": "Vacation",
               "frost_protection": "Pause (frost protection)"
             }
