@@ -88,3 +88,13 @@ def test_scheduler_mode_copy_is_decoded() -> None:
         "state": 7,
         "previous": 3,
     }
+
+
+def test_the_low_temperature_warning_goes_from_0_to_10() -> None:
+    """The app's range; a thermostat set to 3 °C was outside the old 5-35 range."""
+    from custom_components.devireg.number import NUMBERS
+
+    warning = next(d for d in NUMBERS if d.key == "low_temperature_warning")
+    assert (warning.native_min_value, warning.native_max_value, warning.native_step) == (0, 10, 0.5)
+    frost = next(d for d in NUMBERS if d.key == "frost_protection_temperature")
+    assert frost.native_min_value == 5

@@ -30,15 +30,17 @@ class DeviRegNumberDescription(NumberEntityDescription):
     code: Code
 
 
-def _setpoint(key: str, code: Code) -> DeviRegNumberDescription:
+def _setpoint(
+    key: str, code: Code, minimum: float = MIN_TEMP, maximum: float = MAX_TEMP
+) -> DeviRegNumberDescription:
     return DeviRegNumberDescription(
         key=key,
         translation_key=key,
         code=code,
         device_class=NumberDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        native_min_value=MIN_TEMP,
-        native_max_value=MAX_TEMP,
+        native_min_value=minimum,
+        native_max_value=maximum,
         native_step=TEMP_STEP,
         mode=NumberMode.BOX,
         entity_category=EntityCategory.CONFIG,
@@ -53,7 +55,8 @@ NUMBERS: tuple[DeviRegNumberDescription, ...] = (
     _setpoint("frost_protection_temperature", Code.SCHEDULER_SETPOINT_FROST_PROTECTION),
     _setpoint("min_floor_temperature", Code.SCHEDULER_SETPOINT_FLOOR_COMFORT),
     _setpoint("max_floor_temperature", Code.SCHEDULER_SETPOINT_MAX_FLOOR),
-    _setpoint("low_temperature_warning", Code.HEATING_LOW_TEMPERATURE_WARNING),
+    # The app's range for this push notification threshold
+    _setpoint("low_temperature_warning", Code.HEATING_LOW_TEMPERATURE_WARNING, 0, 10),
     DeviRegNumberDescription(
         key="display_brightness",
         translation_key="display_brightness",
