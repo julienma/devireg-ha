@@ -511,6 +511,27 @@ once at debug).
 | [narolski/devismart](https://github.com/narolski/devismart) | Another Python client (no license; facts only): weekly schedule format | 2026-09-12 |
 | [infestdead/devireg-ha](https://github.com/infestdead/devireg-ha) | Upstream of this fork: Python port of OpenSDG, fake server for tests | v0.1.6 |
 
-Hardware observations come from the debug logs of seven DEVIreg Smart thermostats (firmware 1.0.127)
-and the Devismart MQTT add-on logs, November–December 2026. The first four repositories were checked
+Hardware observations come from the debug logs of seven thermostats (Danfoss-branded ECtemp Smart,
+the twin of the DEVIreg Smart; firmware 1.0.127) and the Devismart MQTT add-on logs,
+November–December 2026. The first four repositories were checked
 at the commits listed; `narolski/devismart` and the upstream were not re-checked for this document.
+
+### Related projects
+
+Other clients of the same thermostats, listed in December 2026 (last commit date). None of them
+decodes `NVM_SCHEDULER_MODE`; the code table they share is the binding's.
+
+| Repository | Last commit | What | Of interest |
+|---|---|---|---|
+| [klew/sd4linux-devireg](https://github.com/klew/sd4linux-devireg) | 2026-10-19 | SUPLA integration (C++) | Written design decisions (`design-decisions/`: overrides, off and pause, vacation, turn-on restoration), `docs/protocol.md` |
+| [igor-podpalchenko/ha-devi-mqtt](https://github.com/igor-podpalchenko/ha-devi-mqtt) | 2026-09-17 | MQTT bridge for Home Assistant (Java, from the binding) | Base of the MQTT add-ons |
+| [narolski/ha-devi-mqtt](https://github.com/narolski/ha-devi-mqtt) | 2026-09-12 | Patched fork of the MQTT bridge | |
+| [wood29/ha-devismart](https://github.com/wood29/ha-devismart) | 2026-10-23 | Stabilised Devismart MQTT add-on | Stability fixes |
+| [bob-tm/ha-devireg-mqtt-addon](https://github.com/bob-tm/ha-devireg-mqtt-addon) | 2026-07-12 | The original Devismart MQTT add-on | History |
+| [LeoColomb/danfoss-exporter](https://github.com/LeoColomb/danfoss-exporter) | 2026-12-07 | InfluxDB exporter (Java, from the binding) | |
+| [OminiData/com.devireg.smart](https://github.com/OminiData/com.devireg.smart) | 2025-10-23 | Homey app, through an MQTT bridge | |
+| [JSchmid6/home-assistant-devireg](https://github.com/JSchmid6/home-assistant-devireg) | 2025-07-07 | Early Python integration | |
+| [Swiftwork/hassio-devireg2mqtt](https://github.com/Swiftwork/hassio-devireg2mqtt) | 2024-10-28 | MQTT add-on | |
+
+Danfoss product pages: [ECtemp Smart](https://designcenter.danfoss.com/products/climate-solutions-for-heating/electric-heating/danfoss-electric-heating/thermostats/ectemp-smart?tab=products),
+[installation guide (French)](https://assets.danfoss.com/documents/latest/373986/AN210086473616fr-FR0205.pdf).
