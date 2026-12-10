@@ -98,9 +98,11 @@ itself.
   read "manual, after a pause" while following its schedule). No other client decodes it.
 - The thermostat object keeps the last base mode it saw from `SCHEDULER_CONTROL_INFO`: manual for
   state 1, schedule for states 2, 3 and 8.
-- While in pause, vacation or off, the base mode is taken from `NVM_SCHEDULER_MODE` when its second
-  byte equals the current state (written at this transition, so fresh), else from the last base mode
-  seen, else schedule.
+- While in pause, vacation or off, the base mode is the last base mode seen on this connection (forgotten
+  on disconnection: it may change meanwhile). Connected during one of those, it is taken from
+  `NVM_SCHEDULER_MODE` when its second byte equals the current state (written at this transition, so
+  fresh; vacations do not rewrite it, so a copy from an older vacation could match, hence the order),
+  else schedule.
 - Nothing is persisted: the thermostat pushes `NVM_SCHEDULER_MODE` on every connection.
 
 ## Components

@@ -12,6 +12,7 @@ from custom_components.devireg.api import (
     MODE_MANUAL,
     MODE_NONE,
     MODE_OVERRIDE,
+    DeviRegError,
     DeviRegHouse,
     RefusedError,
     Room,
@@ -146,6 +147,18 @@ async def test_a_temperature_is_refused_where_it_is_a_durable_setting(
         with pytest.raises(RefusedError) as err:
             await thermostat.set_target_temperature(20)
         assert err.value.key == key
+        await asyncio.sleep(0.1)
+        # Reads (counters at connection) start with 1, writes with 0
+        assert [m for m in fake.received if m[:1] == b"\x00"] == []
+
+
+@pytest.mark.parametrize("state", [ControlState.CONFIGURING, ControlState.FATAL])
+async def test_no_temperature_is_sent_while_not_ready(state, socket_enabled) -> None:
+    """Not the manual setpoint by default: the state says nothing about the setpoint used."""
+    async with thermostat_in(state) as (thermostat, fake):
+        with pytest.raises(DeviRegError) as err:
+            await thermostat.set_target_temperature(20)
+        assert not isinstance(err.value, RefusedError)
         await asyncio.sleep(0.1)
         # Reads (counters at connection) start with 1, writes with 0
         assert [m for m in fake.received if m[:1] == b"\x00"] == []

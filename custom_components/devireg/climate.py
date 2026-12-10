@@ -158,10 +158,11 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
         """Leave Off; the thermostat returns to its previous mode (schedule or manual).
 
         HA's default would pick HEAT, which is manual mode here. A thermostat
-        that is already on (a pause for an open window, an override...) is left
-        as it is.
+        that is already on (a pause for an open window, an override...), or
+        whose state is not known yet, is left as it is.
         """
-        await self._call(self.thermostat.set_mode(MODE_ON))
+        if self.thermostat.mode == MODE_OFF:
+            await self._call(self.thermostat.set_mode(MODE_ON))
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         # None ends a pause, vacation or override; the thermostat returns to its base mode

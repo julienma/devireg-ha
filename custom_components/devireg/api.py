@@ -335,7 +335,8 @@ class Thermostat:
         self._total_downtime = 0.0
         self._last_outage: float | None = None
         self._last_outage_error: str | None = None
-        # Base mode last seen, for pauses, vacations and off (see base_mode)
+        # Base mode last seen on this connection, for pauses, vacations and off
+        # (see base_mode)
         self._last_base: str | None = None
 
     # Values
@@ -360,20 +361,23 @@ class Thermostat:
     def base_mode(self) -> str | None:
         """MODE_MANUAL or MODE_SCHEDULE: where a pause, vacation or off returns to.
 
-        During one of those, the thermostat's stored copy of its mode says it
-        when it was written at that transition (its state is the current one);
-        a copy left from an older transition is ignored. Then the last base mode
-        seen, then the schedule.
+        During one of those, the last base mode seen on this connection. Else
+        (connected during one of those) the thermostat's stored copy of its
+        mode, when it was written at that transition (its state is the current
+        one): a copy left from an older transition is ignored, and vacations do
+        not rewrite it. Then the schedule.
         """
         state = self.control_state
         if state is None:
             return None
         if (base := STATE_TO_BASE.get(state)) is not None:
             return base
+        if self._last_base is not None:
+            return self._last_base
         stored = self.values.get(Code.NVM_SCHEDULER_MODE)
         if stored is not None and stored["state"] == state:
             return MODE_MANUAL if stored["manual"] else MODE_SCHEDULE
-        return self._last_base or MODE_SCHEDULE
+        return MODE_SCHEDULE
 
     @property
     def schedule_period(self) -> str | None:
@@ -454,6 +458,9 @@ class Thermostat:
         # about the clock now (the thermostat may have restarted)
         self._clock_drift = None
         self.values.pop(Code.SYSTEM_TIME_ISVALID, None)
+        # The base mode may change while disconnected (the app, the screen);
+        # the stored copy pushed at the next connection says it then
+        self._last_base = None
         if self.connected:
             self.connected = False
             self._house.notify(self)
@@ -666,6 +673,8 @@ class Thermostat:
     async def set_target_temperature(self, temperature: float) -> None:
         """Change the setpoint used by the current mode (an override on the schedule)."""
         state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot change its temperature right now")
         if (refused := REFUSED_TEMPERATURE.get(state)) is not None:
             raise RefusedError(refused)
         if state in (ControlState.AT_HOME, ControlState.AWAY):
@@ -686,8 +695,11 @@ class Thermostat:
 
     async def set_mode(self, mode: str) -> None:
         """Change mode the way the app does (see mode_commands)."""
+        state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot change mode right now")
         comfort = self.values.get(Code.SCHEDULER_SETPOINT_COMFORT)
-        out = mode_commands(self.control_state, self.base_mode, mode, comfort)
+        out = mode_commands(state, self.base_mode, mode, comfort)
         if not out:
             return
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)

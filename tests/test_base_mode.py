@@ -54,3 +54,11 @@ async def test_the_last_base_mode_seen_beats_a_stale_copy(socket_enabled) -> Non
     async with thermostat_in(ControlState.MANUAL, extra) as (thermostat, fake):
         await _push_state(thermostat, fake, ControlState.VACATION)
         assert thermostat.base_mode == MODE_MANUAL
+
+
+async def test_the_last_base_mode_seen_beats_a_matching_copy(socket_enabled) -> None:
+    """Vacations do not rewrite the stored copy: one from an older vacation can match."""
+    extra = nvm(1, ControlState.VACATION, ControlState.MANUAL)
+    async with thermostat_in(ControlState.AT_HOME, extra) as (thermostat, fake):
+        await _push_state(thermostat, fake, ControlState.VACATION)
+        assert thermostat.base_mode == MODE_SCHEDULE
