@@ -100,6 +100,16 @@ STATE_TO_MODE = {
     ControlState.AT_HOME_OVERRIDE: MODE_OVERRIDE,
 }
 
+# The durable mode under pauses, vacations and off: the weekly schedule on
+# (overrides included) or off (manual). The thermostat returns to it by itself
+# when a pause, a vacation or off ends.
+STATE_TO_BASE = {
+    ControlState.MANUAL: MODE_MANUAL,
+    ControlState.AT_HOME: MODE_SCHEDULE,
+    ControlState.AWAY: MODE_SCHEDULE,
+    ControlState.AT_HOME_OVERRIDE: MODE_SCHEDULE,
+}
+
 # Period of the weekly schedule, for states that plainly follow it. In an
 # override, a pause or manual mode the thermostat does not report it.
 PERIOD_COMFORT = "comfort"
@@ -229,6 +239,8 @@ class Thermostat:
         self._total_downtime = 0.0
         self._last_outage: float | None = None
         self._last_outage_error: str | None = None
+        # Base mode last seen, for pauses, vacations and off (see base_mode)
+        self._last_base: str | None = None
 
     # Values
 
@@ -247,6 +259,25 @@ class Thermostat:
     def mode(self) -> str | None:
         state = self.control_state
         return STATE_TO_MODE.get(state) if state is not None else None
+
+    @property
+    def base_mode(self) -> str | None:
+        """MODE_MANUAL or MODE_SCHEDULE: where a pause, vacation or off returns to.
+
+        During one of those, the thermostat's stored copy of its mode says it
+        when it was written at that transition (its state is the current one);
+        a copy left from an older transition is ignored. Then the last base mode
+        seen, then the schedule.
+        """
+        state = self.control_state
+        if state is None:
+            return None
+        if (base := STATE_TO_BASE.get(state)) is not None:
+            return base
+        stored = self.values.get(Code.NVM_SCHEDULER_MODE)
+        if stored is not None and stored["state"] == state:
+            return MODE_MANUAL if stored["manual"] else MODE_SCHEDULE
+        return self._last_base or MODE_SCHEDULE
 
     @property
     def schedule_period(self) -> str | None:
@@ -471,6 +502,8 @@ class Thermostat:
             if self.values.get(known) != value:
                 self.values[known] = value
                 changed = True
+        if (base := STATE_TO_BASE.get(self.control_state)) is not None:
+            self._last_base = base
         if changed:
             # Thermostats also push their clock and other codes every second;
             # only log messages that changed something
