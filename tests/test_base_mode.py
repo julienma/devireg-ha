@@ -62,3 +62,14 @@ async def test_the_last_base_mode_seen_beats_a_matching_copy(socket_enabled) -> 
     async with thermostat_in(ControlState.AT_HOME, extra) as (thermostat, fake):
         await _push_state(thermostat, fake, ControlState.VACATION)
         assert thermostat.base_mode == MODE_SCHEDULE
+
+
+async def test_a_message_without_a_state_does_not_set_the_base_mode(socket_enabled) -> None:
+    """After a reconnection, values keep the previous connection's state until a new one."""
+    async with thermostat_in(ControlState.MANUAL) as (thermostat, fake):
+        thermostat._last_base = None  # as after a disconnection
+        await fake.push(_packet(Code.SCHEDULER_SETPOINT_COMFORT, (2100).to_bytes(2, "little")))
+        async with asyncio.timeout(5):
+            while Code.SCHEDULER_SETPOINT_COMFORT not in thermostat.values:
+                await asyncio.sleep(0.01)
+        assert thermostat._last_base is None

@@ -610,7 +610,9 @@ class Thermostat:
                 changed = True
             if known is Code.SCHEDULER_CONTROL_INFO:
                 got_state = True
-        if (base := STATE_TO_BASE.get(self.control_state)) is not None:
+        # Only a state sent in this message: values keep the last state of a
+        # previous connection until the thermostat sends its current one
+        if got_state and (base := STATE_TO_BASE.get(self.control_state)) is not None:
             self._last_base = base
         if changed:
             # Thermostats also push their clock and other codes every second;
@@ -675,7 +677,13 @@ class Thermostat:
         """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")
-        await self._tunnel.send(data + b"".join(dominion.read_request(code) for code in read_back))
+        try:
+            await self._tunnel.send(
+                data + b"".join(dominion.read_request(code) for code in read_back)
+            )
+        except (OSError, SDGError) as err:
+            # The receive loop notices the broken tunnel and reconnects
+            raise DeviRegError(f"{self.name} did not get the command: {err}") from err
 
     async def set_value(self, code: Code, value: float | bool) -> None:
         kind = dominion.CODE_INFO[code][1]

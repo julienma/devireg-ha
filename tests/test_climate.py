@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -233,3 +233,54 @@ async def test_a_temperature_with_a_mode_sets_the_mode_first(
             await call
         setpoint = dominion.write_decimal(Code.SCHEDULER_SETPOINT_MANUAL, 20)
         assert (await fake.message_starting_with(setpoint)).startswith(setpoint)
+
+
+async def test_a_temperature_with_off_is_refused_before_turning_off(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(ServiceValidationError) as err:
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20, "hvac_mode": "off"},
+                blocking=True,
+            )
+        assert err.value.translation_key == "temperature_while_off"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+async def test_a_temperature_with_an_unsupported_mode_is_refused(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20, "hvac_mode": "cool"},
+                blocking=True,
+            )
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+async def test_a_temperature_is_not_sent_when_the_mode_is_not_confirmed(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    """The fake thermostat never answers: the setpoint would go to the old mode."""
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20, "hvac_mode": "heat"},
+                blocking=True,
+            )
+        await asyncio.sleep(0.1)
+        writes = _writes(fake)
+        assert writes == [
+            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_OFF)
+            + STATE_READ_BACK
+        ]

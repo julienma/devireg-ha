@@ -149,9 +149,21 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
             raise HomeAssistantError(str(err)) from err
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode == HVACMode.OFF and kwargs.get(ATTR_TEMPERATURE) is not None:
+            # Refused before turning off, rather than half done
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="temperature_while_off"
+            )
         # The mode first: the temperature then goes to the new mode's setpoint
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
-            await self.async_set_hvac_mode(hvac_mode)
+        if hvac_mode is not None:
+            # Validated like the set_hvac_mode service (set_temperature accepts
+            # any HVAC mode)
+            await self.async_handle_set_hvac_mode_service(hvac_mode)
+            if self.hvac_mode != hvac_mode:
+                # Not confirmed in time: the temperature would go to the old
+                # mode's setpoint (in Auto, an override back on the schedule)
+                raise HomeAssistantError(f"{self.thermostat.name} did not confirm its new mode")
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             await self._call(self.thermostat.set_target_temperature(temperature))
 
