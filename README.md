@@ -8,6 +8,9 @@ Danfoss as ECtemp Smart (same thermostat, same protocol; DEVIsmart or ECtemp Sma
 > The protocol is a Python port of [OpenSDG](https://github.com/Sonic-Amiga/opensdg),
 > with tests against a simulated Danfoss server. Danfoss Icon is not supported.
 
+A fork of [infestdead/devireg-ha](https://github.com/infestdead/devireg-ha), maintained on its own:
+report issues here.
+
 ## How it works
 
 DEVIreg Smart has no local API. The thermostats and the DEVIsmart app talk
@@ -29,19 +32,18 @@ Things to know:
 
 ## Installation
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=infestdead&repository=devireg-ha&category=integration)
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=julienma&repository=devireg-ha&category=integration)
 
 1. Open **Marketplace** in Home Assistant 2026.11 or later (on older versions,
-   **HACS**), search for **DEVIreg Smart**, select **Download**, and restart
-   Home Assistant.
+   **HACS**), add `https://github.com/julienma/devireg-ha` as a custom
+   repository (⋮ > Custom repositories, category *Integration*), open
+   **DEVIreg Smart**, select **Download**, and restart Home Assistant. The
+   catalog's *DEVIreg Smart* is the original project, with the same domain:
+   if it is downloaded, remove that download first.
 2. Go to Settings > Devices & services > Add integration > **DEVIreg Smart**.
 3. Choose *Pair with a code from the DEVIsmart app*. In the app, open Settings
    > Share house > Generate OTP, enter the code, and keep the app open until
    pairing finishes. (Or import from the Devismart MQTT add-on, see above.)
-
-If DEVIreg Smart doesn't show up in the search, add this repository as a
-custom repository (⋮ > Custom repositories, category *Integration*), then
-continue with step 1.
 
 ## Entities (per thermostat)
 

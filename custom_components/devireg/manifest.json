@@ -1,11 +1,13 @@
 {
   "domain": "devireg",
   "name": "DEVIreg Smart",
-  "codeowners": ["@infestdead"],
+  "categories": ["climate.thermostats_heating"],
+  "codeowners": ["@julienma"],
   "config_flow": true,
-  "documentation": "https://github.com/infestdead/devireg-ha",
+  "connectivity": ["cloud"],
+  "documentation": "https://github.com/julienma/devireg-ha",
   "iot_class": "cloud_push",
-  "issue_tracker": "https://github.com/infestdead/devireg-ha/issues",
+  "issue_tracker": "https://github.com/julienma/devireg-ha/issues",
   "requirements": ["PyNaCl>=1.5.0"],
   "version": "0.1.7.1"
 }
