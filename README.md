@@ -1,6 +1,7 @@
 # DEVIreg Smart for Home Assistant
 
-Custom integration for Danfoss DEVIreg Smart Wi-Fi floor heating thermostats.
+Custom integration for Danfoss DEVIreg Smart Wi-Fi floor heating thermostats, also sold by
+Danfoss as ECtemp Smart (same thermostat, same protocol; DEVIsmart or ECtemp Smart app).
 
 > **Status:** early but working. Runs daily against a real DEVIreg Smart
 > (firmware 1.0.127): pairing, live push updates, mode and setpoint control.
@@ -46,7 +47,7 @@ continue with step 1.
 
 | Platform | Entities |
 | --- | --- |
-| Climate | Target temperature; Auto (weekly schedule), Heat (manual), Off; presets *At home* (until next schedule period), *Vacation*, *Pause (frost protection)* |
+| Climate | Target temperature; Auto (weekly schedule), Manual, Off; presets *Comfort until the next period*, *Vacation*, *Pause (frost protection)* (see [Modes and presets](#modes-and-presets)) |
 | Sensor | Room temperature, floor temperature, heating time (7 days, 30 days, total), energy in kWh (7 days, 30 days, total), heater power; Wi-Fi signal and relay switch count (diagnostic, disabled by default) |
 | Binary sensor | Heating, window open; problems: sensor disconnected, sensor short circuit, overheat, unrecoverable error |
 | Switch | Open window detection, forecast, screen lock, minimum floor temperature |
@@ -61,12 +62,6 @@ multiplied by the heater power set during installation. Use *Energy (total)*
 in the Energy dashboard. Thermostats wired to an external relay report no
 power, so their energy sensors stay empty.
 
-In Auto mode, changing the target temperature holds it until the next
-schedule period (an override, preset *Home*). The DEVIsmart app edits the
-current period's comfort or economy setpoint for every day instead; those
-setpoints are available as number entities.
-Turning a thermostat on from Off resumes its weekly schedule.
-
 Measured temperatures are shown to a tenth of a degree (thermostats report
 hundredths, which are noise). The diagnostics download includes, per
 thermostat, the number and duration of outages since Home Assistant started.
@@ -80,6 +75,33 @@ The climate entity's `schedule_period` attribute is `comfort` or `economy`
 while the thermostat follows its schedule, and empty otherwise (override,
 pause, manual, vacation, off). Automations can use it to act at the start of
 a comfort period.
+
+## Modes and presets
+
+The thermostat has a **base mode**, Auto (weekly schedule) or Manual (one fixed setpoint), and
+layers on top of it: an override until the next schedule period, a vacation, a pause (frost
+protection) or Off. When a layer ends, the thermostat goes back to its base mode by itself, as with
+the app.
+
+| | Auto | Manual | Off |
+|---|---|---|---|
+| Preset **None** | follow the schedule | fixed setpoint | — |
+| Preset **Comfort until the next period** | comfort setpoint until the next period | switches to Auto, then the same | refused |
+| Preset **Vacation** | vacation setpoint until cancelled, then back to Auto | same, then back to Manual | refused |
+| Preset **Pause (frost protection)** | frost protection setpoint, then back to Auto | same, then back to Manual | refused |
+
+- Choosing **None** during a pause, a vacation or an override only ends it: the thermostat returns to
+  its base mode. Choosing **Auto** or **Manual** ends it and forces that mode.
+- During a pause or a vacation the entity shows the base mode it will return to, with the preset.
+- **Turn on** from Off returns to the base mode.
+- Presets are refused while Off, so that an automation never starts an Off thermostat heating.
+- Setting the target temperature: in Auto it holds it until the next schedule period (an override);
+  the DEVIsmart app changes the current period's comfort or economy setpoint for every day instead,
+  which you can do with the *Comfort temperature* and *Economy temperature* entities. In Manual it
+  changes the manual setpoint. It is refused during a pause, a vacation (use the *Frost protection
+  temperature* or *Vacation temperature* entity, a durable setting) and while Off.
+- Planned vacations (start and end dates) set in the app are followed and shown; they cannot be set
+  from Home Assistant yet.
 
 ## Development
 
