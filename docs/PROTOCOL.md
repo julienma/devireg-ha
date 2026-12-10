@@ -247,18 +247,22 @@ Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-0
 | 7 | off | | 7 | temporary "at home" off |
 | 8 | at home, temporary override | | | |
 
-Changing mode (`api.py`, `set_mode`) **[fork]**: first leave a special state (vacation: write
-`SCHEDULER_AWAY` with both dates invalid and `SCHEDULER_AWAY_ISPLANNED = false`; pause: command 5; off:
-command 3; override: command 7), then send the new mode (manual 1, schedule 0, override 6 followed by
-the last known `SETPOINT_TEMPORARY` (see below), pause 4, off 2, vacation: `SCHEDULER_AWAY` cleared and
-`SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). In configuring or fatal states, do not send mode
+Changing mode (`api.py`, `mode_commands`) **[fork]**, like the app: preset None only ends the current
+pause (command 5), vacation (`SCHEDULER_AWAY` with both dates invalid and
+`SCHEDULER_AWAY_ISPLANNED = false`) or override (command 7), and turning on only leaves Off (command
+3): the thermostat returns to its base mode by itself. An explicit mode first ends the current layer,
+then sends the mode (manual 1, schedule 0, pause 4, off 2, vacation: `SCHEDULER_AWAY` cleared and
+`SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). The override ("comfort until the next
+period") is command 6 then `SETPOINT_TEMPORARY` = the comfort setpoint, after command 0 if the base
+mode is manual. Presets are refused while off. In configuring or fatal states, do not send mode
 commands.
 
 What the app does **[obs]** (debug logs, December 2026):
-- **Leaving pause or vacation**, it only writes the end (command 5; or `SCHEDULER_AWAY` with both dates
+- **Leaving pause or vacation**, it writes the end (command 5; or `SCHEDULER_AWAY` with both dates
   invalid and `SCHEDULER_AWAY_ISPLANNED = false`), and **the thermostat goes back by itself to the mode
-  it was in before** (manual stays manual). This fork also sends the new mode, so it forces the mode
-  asked for instead.
+  it was in before**: manual, pause, end of pause gives manual again (seen on 2026-12-09). Ending a
+  pause, the app sent commands 5, 7 and 0 to every thermostat of the zone: after 5 the thermostat
+  was back in manual, then 0 put it on the schedule.
 - **Immediate vacation** ("Oui"): the same writes as this fork (period cleared, `ISPLANNED = true`); the
   thermostat then fills in a start itself, with no end. After the vacation is cancelled, the thermostat
   writes the past period back with `ISPLANNED = true`; the app does not show it.
@@ -277,7 +281,8 @@ Setpoint of the current state: manual → `SETPOINT_MANUAL`, at home → `SETPOI
 - the app changes the setpoint of the current period (`SETPOINT_COMFORT` or `SETPOINT_ECONOMY`), for
   every day **[obs]**;
 - this fork holds it until the next schedule period instead (an override) **[fork]**: command 6, then
-  `SETPOINT_TEMPORARY`, in one message, in that order (see below).
+  `SETPOINT_TEMPORARY`, in one message, in that order (see below). It refuses a temperature in pause,
+  vacation and off, where it would change a durable setting.
 
 **The thermostat's setpoint screen** **[obs]**: waking the screen and pressing again shows the setpoint;
 leaving that screen **always saves the value shown** as an override (state 8), even if the knob was not
@@ -286,6 +291,16 @@ it was written while the thermostat was already in override. Written the other w
 (`SETPOINT_TEMPORARY`, then command 6), the screen shows the period setpoint, and merely looking at
 it replaces the override with the period setpoint. After a setpoint written in override, the
 thermostat pushes all its setpoints back, plus `NVM_SETPOINTS_CONF` (19 bytes).
+
+**Base mode and `NVM_SCHEDULER_MODE`** **[obs]**: the weekly schedule on or off (commands 0 / 1) is a
+durable base mode; override, vacation, pause and off are layers on top of it. `NVM_SCHEDULER_MODE`
+(29260, 4 bytes) is a stored copy: base mode (0 schedule, 1 manual), state, previous state, unknown
+(always 1 so far). Seen: `00 07 03 01` going off from the economy period, `00 03 07 01` back on,
+`00 06 03 01` paused, `01 06 01 01` paused from manual, `01 01 06 01` back to manual. It is written on
+thermostat start, off and pause on and off, and pushed then and on every connection; not on a return
+to the schedule (command 0) nor on schedule period changes, so a copy whose state is not the
+current state is stale (one thermostat read "manual, after a pause" while following its schedule).
+No other client decodes it.
 
 Other values: alarm bit field (`SYSTEM_ALARM_INFO`): 1 sensor disconnected, 2 short-circuited,
 4 overheat, 8 unrecoverable. Wizard: sensor type 0 Aube 10K, 1 Devi 15K, 2 Eberle 33K, 3 Ensto 47K,
@@ -419,7 +434,7 @@ once at debug).
 | DOMINION_SYSTEM | 29257 | NVM_HEATCONTROLLER_INTEGRATORS |  |  |  |
 | DOMINION_SYSTEM | 29258 | NVM_AWAY_PLAN |  |  |  |
 | DOMINION_SYSTEM | 29259 | NVM_WEEK_PLAN |  |  |  |
-| DOMINION_SYSTEM | 29260 | NVM_SCHEDULER_MODE |  |  |  |
+| DOMINION_SYSTEM | 29260 | NVM_SCHEDULER_MODE |  | decoded (scheduler mode) | 4 bytes: base mode (1 manual), state, previous state, 1; stored copy, see section 7 |
 | DOMINION_SYSTEM | 29261 | NVM_SCHEDULER_TIME |  |  |  |
 | DOMINION_SYSTEM | 29262 | NVM_SETPOINTS_CONF | 25 byte[] Looks like raw NVRAM dump for all scheduler setpoints |  | 19 bytes, pushed with the setpoints after a setpoint change in override |
 | DOMINION_SYSTEM | 29263 | NVM_TRACING |  |  |  |
