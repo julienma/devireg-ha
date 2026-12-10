@@ -82,6 +82,17 @@ class InvalidOtp(DeviRegError):
     """The one-time pairing code was rejected or expired."""
 
 
+class RefusedError(DeviRegError):
+    """A request that makes no sense in the current mode: the user's mistake.
+
+    key names the translated message (strings.json, "exceptions").
+    """
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
 # Modes as the DEVIsmart app presents them
 MODE_SCHEDULE = "schedule"
 MODE_MANUAL = "manual"
@@ -89,6 +100,10 @@ MODE_OVERRIDE = "override"
 MODE_VACATION = "vacation"
 MODE_PAUSE = "pause"
 MODE_OFF = "off"
+# Requests that are not modes: end the current pause, vacation or override
+# (the thermostat returns to its base mode), and leave Off
+MODE_NONE = "none"
+MODE_ON = "on"
 
 STATE_TO_MODE = {
     ControlState.MANUAL: MODE_MANUAL,
@@ -128,6 +143,80 @@ STATE_SETPOINT = {
     ControlState.PAUSE: Code.SCHEDULER_SETPOINT_FROST_PROTECTION,
     ControlState.AT_HOME_OVERRIDE: Code.SCHEDULER_SETPOINT_TEMPORARY,
 }
+
+
+def _command(command: ControlMode) -> bytes:
+    return dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, command)
+
+
+def _leave(state: ControlState) -> bytes:
+    """End a pause, a vacation, off or an override; nothing for plain states."""
+    if state is ControlState.VACATION:
+        return dominion.write_away_cleared() + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, False
+        )
+    if state is ControlState.PAUSE:
+        return _command(ControlMode.FROST_PROTECTION_OFF)
+    if state is ControlState.OFF:
+        return _command(ControlMode.OFF_STATE_OFF)
+    if state is ControlState.AT_HOME_OVERRIDE:
+        return _command(ControlMode.TEMPORARY_HOME_OFF)
+    return b""
+
+
+def _enter(mode: str) -> bytes:
+    if mode == MODE_MANUAL:
+        return _command(ControlMode.WEEKLY_SCHEDULE_OFF)
+    if mode == MODE_SCHEDULE:
+        return _command(ControlMode.WEEKLY_SCHEDULE_ON)
+    if mode == MODE_VACATION:
+        return dominion.write_away_cleared() + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, True
+        )
+    if mode == MODE_PAUSE:
+        return _command(ControlMode.FROST_PROTECTION_ON)
+    if mode == MODE_OFF:
+        return _command(ControlMode.OFF_STATE_ON)
+    raise ValueError(mode)
+
+
+def mode_commands(
+    state: ControlState | None, base: str | None, mode: str, comfort: float | None
+) -> bytes:
+    """What to send to go from state (over base mode) to the requested mode.
+
+    Like the app, None only ends a pause, vacation or override and turning on
+    only leaves Off: the thermostat returns to its base mode by itself. An
+    explicit mode ends the current layer, then forces the mode. Presets are
+    refused while Off. The override ("comfort until the next period") uses the
+    comfort setpoint, written after the override command: the other way round
+    the thermostat's screen shows the period setpoint and saves it as the
+    override as soon as someone looks at it.
+    """
+    if state is None or state not in STATE_TO_MODE:
+        raise DeviRegError("The thermostat cannot change mode right now")
+    if mode == MODE_ON:
+        return _leave(state) if state is ControlState.OFF else b""
+    if mode == MODE_NONE:
+        if state in (ControlState.PAUSE, ControlState.VACATION, ControlState.AT_HOME_OVERRIDE):
+            return _leave(state)
+        return b""
+    if state is ControlState.OFF and mode in (MODE_OVERRIDE, MODE_VACATION, MODE_PAUSE):
+        raise RefusedError("preset_while_off")
+    if mode == MODE_OVERRIDE:
+        out = b""
+        if state in (ControlState.PAUSE, ControlState.VACATION):
+            out += _leave(state)
+        if base == MODE_MANUAL:
+            # The override only exists on the schedule
+            out += _command(ControlMode.WEEKLY_SCHEDULE_ON)
+        out += _command(ControlMode.TEMPORARY_HOME_ON)
+        if comfort is not None:
+            out += dominion.write_decimal(Code.SCHEDULER_SETPOINT_TEMPORARY, comfort)
+        return out
+    if STATE_TO_MODE[state] == mode:
+        return b""
+    return _leave(state) + _enter(mode)
 
 
 @dataclass
