@@ -255,7 +255,9 @@ then sends the mode (manual 1, schedule 0, pause 4, off 2, vacation: `SCHEDULER_
 `SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). The override ("comfort until the next
 period") is command 6 then `SETPOINT_TEMPORARY` = the comfort setpoint, after command 0 if the base
 mode is manual. Presets are refused while off. In configuring or fatal states, do not send mode
-commands.
+commands. `SCHEDULER_CONTROL_INFO` is read back in the same message; its answer comes once the
+thermostat has handled the commands, so the fork waits for it (5 s at most) before a mode change
+returns.
 
 What the app does **[obs]** (debug logs, December 2026):
 - **Leaving pause or vacation**, it writes the end (command 5; or `SCHEDULER_AWAY` with both dates

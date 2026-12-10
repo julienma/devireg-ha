@@ -26,3 +26,11 @@ def no_startup_spacing(monkeypatch):
     from custom_components.devireg import api
 
     monkeypatch.setattr(api, "STARTUP_SPACING", 0)
+
+
+@pytest.fixture(autouse=True)
+def quick_state_confirmation(monkeypatch):
+    """The fake thermostats do not answer reads: do not wait for a state."""
+    from custom_components.devireg import api
+
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.05)

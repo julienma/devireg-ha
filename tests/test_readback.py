@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from custom_components.devireg import dominion
+from custom_components.devireg import api, dominion
 from custom_components.devireg.api import (
     MODE_MANUAL,
     MODE_NONE,
@@ -162,3 +162,18 @@ async def test_no_temperature_is_sent_while_not_ready(state, socket_enabled) -> 
         await asyncio.sleep(0.1)
         # Reads (counters at connection) start with 1, writes with 0
         assert [m for m in fake.received if m[:1] == b"\x00"] == []
+
+
+async def test_a_mode_change_waits_for_the_new_state(socket_enabled, monkeypatch) -> None:
+    """So that a temperature set right after goes to the new mode's setpoint."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 5)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        change = asyncio.create_task(thermostat.set_mode(MODE_NONE))
+        write = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        await fake.message_starting_with(write)
+        await asyncio.sleep(0.1)
+        assert not change.done()
+        await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.MANUAL])))
+        async with asyncio.timeout(1):
+            await change
+        assert thermostat.control_state is ControlState.MANUAL

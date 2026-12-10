@@ -61,6 +61,9 @@ COUNTERS = (
 )
 PING_AFTER = 15
 STALE_AFTER = 30
+# A mode change waits this long at most for the thermostat to answer with its
+# new state (usually well under a second through the cloud relay)
+STATE_CONFIRM_TIMEOUT = 5
 
 
 class DeviRegError(Exception):
@@ -338,6 +341,8 @@ class Thermostat:
         # Base mode last seen on this connection, for pauses, vacations and off
         # (see base_mode)
         self._last_base: str | None = None
+        # Mode changes waiting for the thermostat's state (see set_mode)
+        self._state_waiters: list[asyncio.Future[None]] = []
 
     # Values
 
@@ -461,6 +466,7 @@ class Thermostat:
         # The base mode may change while disconnected (the app, the screen);
         # the stored copy pushed at the next connection says it then
         self._last_base = None
+        self._wake_state_waiters()
         if self.connected:
             self.connected = False
             self._house.notify(self)
@@ -576,6 +582,7 @@ class Thermostat:
         self._last_packet = time.monotonic()
         self.messages_received += 1
         changed = False
+        got_state = False
         for msg_class, code, payload in dominion.iter_packets(data):
             try:
                 known = Code(code)
@@ -601,6 +608,8 @@ class Thermostat:
             if self.values.get(known) != value:
                 self.values[known] = value
                 changed = True
+            if known is Code.SCHEDULER_CONTROL_INFO:
+                got_state = True
         if (base := STATE_TO_BASE.get(self.control_state)) is not None:
             self._last_base = base
         if changed:
@@ -608,6 +617,14 @@ class Thermostat:
             # only log messages that changed something
             _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
             self._house.notify(self)
+        if got_state:
+            self._wake_state_waiters()
+
+    def _wake_state_waiters(self) -> None:
+        for waiter in self._state_waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+        self._state_waiters.clear()
 
     def _log_once(self, code: int, what: str, payload: bytes) -> None:
         """Log a code we do not decode once: visible for protocol work, without the noise."""
@@ -705,7 +722,18 @@ class Thermostat:
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if mode == MODE_OVERRIDE and comfort is not None:
             read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
-        await self._send(out, read_back)
+        # Wait for the state read back, answered once the thermostat has handled
+        # the commands: what follows (a temperature, an automation's next step)
+        # then sees the new mode. Late answers are not an error.
+        confirmed = asyncio.get_running_loop().create_future()
+        self._state_waiters.append(confirmed)
+        try:
+            await self._send(out, read_back)
+            await asyncio.wait((confirmed,), timeout=STATE_CONFIRM_TIMEOUT)
+        finally:
+            if confirmed in self._state_waiters:
+                self._state_waiters.remove(confirmed)
+            confirmed.cancel()
 
 
 class DeviRegHouse:

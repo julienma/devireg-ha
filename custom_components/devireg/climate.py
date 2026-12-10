@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     PRESET_AWAY,
     PRESET_HOME,
     PRESET_NONE,
@@ -148,6 +149,9 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
             raise HomeAssistantError(str(err)) from err
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        # The mode first: the temperature then goes to the new mode's setpoint
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(hvac_mode)
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             await self._call(self.thermostat.set_target_temperature(temperature))
 

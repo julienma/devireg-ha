@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.devireg import dominion
+from custom_components.devireg import api, dominion
 from custom_components.devireg.const import DOMAIN
 from custom_components.devireg.dominion import Code, ControlMode, ControlState
 from custom_components.devireg.sdg import generate_private_key
@@ -209,3 +209,27 @@ async def test_connectivity_sensors_exist_but_are_disabled(hass: HomeAssistant, 
             assert entry is not None, entity_id
             assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
             assert entry.entity_category == "diagnostic"
+
+
+async def test_a_temperature_with_a_mode_sets_the_mode_first(
+    hass: HomeAssistant, socket_enabled, monkeypatch
+) -> None:
+    """On a paused thermostat: leave the pause for manual, then the manual setpoint."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 5)
+    async with house_with(hass, ControlState.PAUSE) as fake:
+        call = asyncio.create_task(
+            hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20, "hvac_mode": "heat"},
+                blocking=True,
+            )
+        )
+        await fake.message_starting_with(
+            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        )
+        await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.MANUAL])))
+        async with asyncio.timeout(5):
+            await call
+        setpoint = dominion.write_decimal(Code.SCHEDULER_SETPOINT_MANUAL, 20)
+        assert (await fake.message_starting_with(setpoint)).startswith(setpoint)

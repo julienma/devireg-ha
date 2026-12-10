@@ -114,7 +114,10 @@ itself.
   - the base mode (last seen, and from `NVM_SCHEDULER_MODE`);
   - preset `home` writes the comfort setpoint;
   - errors that are the user's mistake (refusals) are a distinct exception type.
-- `climate.py`: HVAC mode from the base mode; `turn_on` leaves Off only; refusals raised as
+  - a mode change waits (5 s at most) for the state read back in the same message, so that a
+    temperature set right after it sees the new mode (added after the code review).
+- `climate.py`: HVAC mode from the base mode; `turn_on` leaves Off only; `set_temperature` applies
+  its `hvac_mode` first; refusals raised as
   `ServiceValidationError` with translated messages (shown as a toast in the UI, in the trace of an
   automation, by Assist); other failures stay `HomeAssistantError`.
 - `number.py`: range of the low temperature warning.
