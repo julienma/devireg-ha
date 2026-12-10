@@ -15,20 +15,23 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import DeviRegConfigEntry
 from .api import (
     MODE_MANUAL,
+    MODE_NONE,
     MODE_OFF,
+    MODE_ON,
     MODE_OVERRIDE,
     MODE_PAUSE,
     MODE_SCHEDULE,
     MODE_VACATION,
     DeviRegError,
+    RefusedError,
 )
-from .const import MAX_TEMP, MIN_TEMP, TEMP_STEP
+from .const import DOMAIN, MAX_TEMP, MIN_TEMP, TEMP_STEP
 from .coordinator import DeviRegCoordinator
 from .dominion import Code
 from .entity import DeviRegEntity, all_thermostats
@@ -117,9 +120,9 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
             return None
         if mode == MODE_OFF:
             return HVACMode.OFF
-        if mode == MODE_MANUAL:
+        # During a pause or vacation, the mode the thermostat will return to
+        if self.thermostat.base_mode == MODE_MANUAL:
             return HVACMode.HEAT
-        # Schedule and its temporary overrides (vacation, pause, home) follow the plan
         return HVACMode.AUTO
 
     @property
@@ -138,6 +141,9 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
     async def _call(self, coro) -> None:
         try:
             await coro
+        except RefusedError as err:
+            # The user's mistake: a translated message, no error in the log
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key=err.key) from err
         except DeviRegError as err:
             raise HomeAssistantError(str(err)) from err
 
@@ -149,16 +155,14 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
         await self._call(self.thermostat.set_mode(HVAC_TO_MODE[hvac_mode]))
 
     async def async_turn_on(self) -> None:
-        """Resume the weekly schedule after Off.
+        """Leave Off; the thermostat returns to its previous mode (schedule or manual).
 
-        HA's default would pick HEAT, which is manual mode here and leaves the
-        schedule. A thermostat that is already on (schedule, manual, a pause
-        for an open window, an override) is left as it is.
+        HA's default would pick HEAT, which is manual mode here. A thermostat
+        that is already on (a pause for an open window, an override...) is left
+        as it is.
         """
-        if self.thermostat.mode == MODE_OFF:
-            await self._call(self.thermostat.set_mode(MODE_SCHEDULE))
+        await self._call(self.thermostat.set_mode(MODE_ON))
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        await self._call(
-            self.thermostat.set_mode(PRESET_TO_MODE.get(preset_mode, MODE_SCHEDULE))
-        )
+        # None ends a pause, vacation or override; the thermostat returns to its base mode
+        await self._call(self.thermostat.set_mode(PRESET_TO_MODE.get(preset_mode, MODE_NONE)))

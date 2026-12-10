@@ -169,5 +169,19 @@
         "name": "Display brightness"
       }
     }
+  },
+  "exceptions": {
+    "preset_while_off": {
+      "message": "The thermostat is off: turn it on first (Auto or Manual)."
+    },
+    "temperature_while_off": {
+      "message": "The thermostat is off: turn it on first to set a temperature."
+    },
+    "temperature_in_pause": {
+      "message": "During a pause, set the frost protection temperature with its own entity."
+    },
+    "temperature_in_vacation": {
+      "message": "During a vacation, set the vacation temperature with its own entity."
+    }
   }
 }

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.devireg import dominion
@@ -65,15 +66,70 @@ def _writes(fake: FakeThermostat) -> list[bytes]:
     return [m for m in fake.received if m[:1] == b"\x00"]
 
 
-async def test_turn_on_resumes_the_schedule_when_off(hass: HomeAssistant, socket_enabled) -> None:
+read = dominion.read_request
+STATE_READ_BACK = read(Code.SCHEDULER_CONTROL_INFO) + read(Code.SCHEDULER_AWAY_ISPLANNED)
+
+
+def _nvm(manual: int, state: ControlState, previous: ControlState) -> bytes:
+    return _packet(Code.NVM_SCHEDULER_MODE, bytes([manual, state, previous, 1]))
+
+
+async def test_turn_on_only_leaves_off(hass: HomeAssistant, socket_enabled) -> None:
+    """The thermostat returns to its previous mode by itself, manual included."""
     async with house_with(hass, ControlState.OFF) as fake:
         await hass.services.async_call(
             "climate", "turn_on", {"entity_id": "climate.bathroom"}, blocking=True
         )
-        await fake.message_starting_with(
-            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_OFF)
-            + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.WEEKLY_SCHEDULE_ON)
+        write = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.OFF_STATE_OFF)
+        assert await fake.message_starting_with(write) == write + STATE_READ_BACK
+
+
+async def test_preset_none_ends_a_pause_only(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.PAUSE) as fake:
+        await hass.services.async_call(
+            "climate",
+            "set_preset_mode",
+            {"entity_id": "climate.bathroom", "preset_mode": "none"},
+            blocking=True,
         )
+        write = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        assert await fake.message_starting_with(write) == write + STATE_READ_BACK
+
+
+async def test_a_pause_shows_the_base_mode(hass: HomeAssistant, socket_enabled) -> None:
+    extra = _nvm(1, ControlState.PAUSE, ControlState.MANUAL)
+    async with house_with(hass, ControlState.PAUSE, extra):
+        state = hass.states.get("climate.bathroom")
+        assert state.state == "heat"
+        assert state.attributes["preset_mode"] == "frost_protection"
+
+
+async def test_a_preset_is_refused_while_off(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.OFF) as fake:
+        with pytest.raises(ServiceValidationError) as err:
+            await hass.services.async_call(
+                "climate",
+                "set_preset_mode",
+                {"entity_id": "climate.bathroom", "preset_mode": "frost_protection"},
+                blocking=True,
+            )
+        assert err.value.translation_key == "preset_while_off"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+async def test_a_temperature_is_refused_during_a_pause(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.PAUSE) as fake:
+        with pytest.raises(ServiceValidationError) as err:
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20},
+                blocking=True,
+            )
+        assert err.value.translation_key == "temperature_in_pause"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
 
 
 async def test_turn_on_leaves_a_running_thermostat_alone(

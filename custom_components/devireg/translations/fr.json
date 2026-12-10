@@ -169,5 +169,19 @@
         "name": "Luminosité de l'écran"
       }
     }
+  },
+  "exceptions": {
+    "preset_while_off": {
+      "message": "Le thermostat est éteint : allumez-le d'abord (Auto ou Manuel)."
+    },
+    "temperature_while_off": {
+      "message": "Le thermostat est éteint : allumez-le d'abord pour régler une température."
+    },
+    "temperature_in_pause": {
+      "message": "En pause, la température hors-gel se règle avec l'entité Température hors-gel."
+    },
+    "temperature_in_vacation": {
+      "message": "En vacances, la température vacances se règle avec l'entité Température vacances."
+    }
   }
 }
