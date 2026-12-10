@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
+
 from custom_components.devireg import dominion
 from custom_components.devireg.api import (
     MODE_MANUAL,
     MODE_NONE,
     MODE_OVERRIDE,
     DeviRegHouse,
+    RefusedError,
     Room,
 )
 from custom_components.devireg.dominion import Code, ControlMode, ControlState
@@ -126,3 +129,23 @@ async def test_a_mode_change_reads_back_the_state(socket_enabled) -> None:
         assert await fake.message_starting_with(write) == write + read(
             Code.SCHEDULER_CONTROL_INFO
         ) + read(Code.SCHEDULER_AWAY_ISPLANNED)
+
+
+@pytest.mark.parametrize(
+    ("state", "key"),
+    [
+        (ControlState.PAUSE, "temperature_in_pause"),
+        (ControlState.VACATION, "temperature_in_vacation"),
+        (ControlState.OFF, "temperature_while_off"),
+    ],
+)
+async def test_a_temperature_is_refused_where_it_is_a_durable_setting(
+    state, key, socket_enabled
+) -> None:
+    async with thermostat_in(state) as (thermostat, fake):
+        with pytest.raises(RefusedError) as err:
+            await thermostat.set_target_temperature(20)
+        assert err.value.key == key
+        await asyncio.sleep(0.1)
+        # Reads (counters at connection) start with 1, writes with 0
+        assert [m for m in fake.received if m[:1] == b"\x00"] == []

@@ -145,6 +145,15 @@ STATE_SETPOINT = {
 }
 
 
+# Setting a temperature from the card would change a durable setting there:
+# refused, the message points to the setting's own entity
+REFUSED_TEMPERATURE = {
+    ControlState.OFF: "temperature_while_off",
+    ControlState.PAUSE: "temperature_in_pause",
+    ControlState.VACATION: "temperature_in_vacation",
+}
+
+
 def _command(command: ControlMode) -> bytes:
     return dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, command)
 
@@ -655,10 +664,10 @@ class Thermostat:
         await self._send(data, (code,))
 
     async def set_target_temperature(self, temperature: float) -> None:
-        """Change the setpoint used by the current mode."""
+        """Change the setpoint used by the current mode (an override on the schedule)."""
         state = self.control_state
-        if state is ControlState.OFF:
-            raise DeviRegError("Cannot set a temperature while the thermostat is off")
+        if (refused := REFUSED_TEMPERATURE.get(state)) is not None:
+            raise RefusedError(refused)
         if state in (ControlState.AT_HOME, ControlState.AWAY):
             # Hold this temperature until the next period (an override): the
             # app changes the period's setpoint for every day instead.
