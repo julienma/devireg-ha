@@ -88,7 +88,7 @@ class InvalidOtp(DeviRegError):
 class RefusedError(DeviRegError):
     """A request that makes no sense in the current mode: the user's mistake.
 
-    key names the translated message (strings.json, "exceptions").
+    key names the translated message (translations, "exceptions").
     """
 
     def __init__(self, key: str) -> None:
