@@ -252,19 +252,31 @@ pause (command 5), vacation (`SCHEDULER_AWAY` with both dates invalid and
 `SCHEDULER_AWAY_ISPLANNED = false`) or override (command 7), and turning on only leaves Off (command
 3): the thermostat returns to its base mode by itself. An explicit mode first ends the current layer,
 then sends the mode (manual 1, schedule 0, pause 4, off 2, vacation: `SCHEDULER_AWAY` cleared and
-`SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). The override ("comfort until the next
-period") is command 6 then `SETPOINT_TEMPORARY` = the comfort setpoint, after command 0 if the base
-mode is manual. Presets are refused while off. In configuring or fatal states, do not send mode
-commands. `SCHEDULER_CONTROL_INFO` is read back in the same message; its answer comes once the
-thermostat has handled the commands, so the fork waits for it (5 s at most) before a mode change
-returns.
+`SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). A pause from an override is command 4
+alone, as the app does: the override stays underneath (see below). The override ("comfort until the
+next period") is command 6 then `SETPOINT_TEMPORARY` = the comfort setpoint, after command 0 if the
+base mode is manual. Presets are refused while off. In configuring or fatal states, do not send mode
+commands.
+
+**State after a command** **[obs]**: `SCHEDULER_CONTROL_INFO` read in the same message as the commands
+is answered **before** they apply, with the old state. The thermostat then pushes each new state
+(45–63 ms later through the cloud relay, 2026-12-11), including intermediate ones: leaving a pause
+for manual (5, 1) gives 6 (the read-back), then 2 (the base mode, schedule), then 1. So the fork
+waits (5 s at most) for the state of the requested mode before a mode change returns; preset None
+and turning on wait for any state other than the one left.
 
 What the app does **[obs]** (debug logs, December 2026):
-- **Leaving pause or vacation**, it writes the end (command 5; or `SCHEDULER_AWAY` with both dates
-  invalid and `SCHEDULER_AWAY_ISPLANNED = false`), and **the thermostat goes back by itself to the mode
-  it was in before**: manual, pause, end of pause gives manual again (seen on 2026-12-09). Ending a
-  pause, the app sent commands 5, 7 and 0 to every thermostat of the zone: after 5 the thermostat
-  was back in manual, then 0 put it on the schedule.
+- **Leaving pause or vacation**, it writes the end (command 5 alone, to the paused thermostats; or
+  `SCHEDULER_AWAY` with both dates invalid and `SCHEDULER_AWAY_ISPLANNED = false`), and **the
+  thermostat goes back by itself to the mode it was in before**: manual, pause, end of pause gives
+  manual again (seen on 2026-12-09).
+- **"Use the schedule" (Auto)**: commands 5, 7 and 0 to every thermostat of the zone (ends a pause and
+  an override, then the schedule on), seen on 2026-12-11. Earlier notes took this for the end of a
+  pause.
+- **Pause from an override**: command 4 alone; the override stays underneath. Ending the pause (5)
+  returns to the override (state 8, `NVM_SCHEDULER_MODE` `00 08 06 01`) if its schedule period is not
+  over; if the period ended during the pause, the thermostat drops the override itself and follows
+  the schedule (state 3 in economy, `00 03 06 01`). Seen on 2026-12-11.
 - **Immediate vacation** ("Oui"): the same writes as this fork (period cleared, `ISPLANNED = true`); the
   thermostat then fills in a start itself, with no end. After the vacation is cancelled, the thermostat
   writes the past period back with `ISPLANNED = true`; the app does not show it.
@@ -276,6 +288,8 @@ What the app does **[obs]** (debug logs, December 2026):
 - **Scope**: the app sends overrides, pause and vacation to every thermostat of the house, whatever
   rooms are selected (the selection is ignored for the override); manual mode only to the rooms of
   the zone.
+- **Weekly schedule edited in the app**: not pushed to other connections (no `SCHEDULER_WEEK` /
+  `SCHEDULER_WEEK_2` change seen, 2026-12-11).
 
 Setpoint of the current state: manual → `SETPOINT_MANUAL`, at home → `SETPOINT_COMFORT`, away →
 `SETPOINT_ECONOMY`, vacation → `SETPOINT_AWAY`, pause → `SETPOINT_FROST_PROTECTION`, override →
@@ -298,7 +312,8 @@ thermostat pushes all its setpoints back, plus `NVM_SETPOINTS_CONF` (19 bytes).
 durable base mode; override, vacation, pause and off are layers on top of it. `NVM_SCHEDULER_MODE`
 (29260, 4 bytes) is a stored copy: base mode (0 schedule, 1 manual), state, previous state, unknown
 (always 1 so far). Seen: `00 07 03 01` going off from the economy period, `00 03 07 01` back on,
-`00 06 03 01` paused, `01 06 01 01` paused from manual, `01 01 06 01` back to manual. It is written on
+`00 06 03 01` paused, `01 06 01 01` paused from manual, `01 01 06 01` back to manual, `00 06 08 01`
+paused from an override, `00 08 06 01` back to it. It is written on
 thermostat start, off and pause on and off, and pushed then and on every connection; not on a return
 to the schedule (command 0) nor on schedule period changes, so a copy whose state is not the
 current state is stale (one thermostat read "manual, after a pause" while following its schedule).
@@ -500,6 +515,9 @@ once at debug).
   [obs]: a thermostat does not open with `TELL` to a fake local grid, it sends a `HELO` encrypted to
   the grid key it already knows and hangs up whatever the answer; its 1000 most common TCP ports are
   closed.
+- **Turning on from the thermostat restarts it** [obs]: leaving Off with the thermostat's own button
+  sets `TESTANDPRODUCTION_RESET_LEVEL` (4197) to 1, the thermostat disconnects and is back on the grid
+  after about 4 min 30 (2026-12-11). Leaving Off with command 3 does not restart it.
 - **Clock**: thermostats keep UTC (`SYSTEM_TIME`) plus a UTC offset in minutes (`SYSTEM_TIME_OFFSET`)
   **[ref]**; the schedule presumably runs on that local time (not verified). After a restart the clock
   may read 2000 until it is set **[obs]**.

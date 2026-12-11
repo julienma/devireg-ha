@@ -95,6 +95,9 @@ the app.
 - Choosing **None** during a pause, a vacation or an override only ends it: the thermostat returns to
   its base mode. Choosing **Auto** or **Manual** ends it and forces that mode.
 - During a pause or a vacation the entity shows the base mode it will return to, with the preset.
+- A pause started during an override keeps it underneath, as with the app: when the pause ends, the
+  override comes back if its schedule period is not over; otherwise the thermostat follows the
+  schedule.
 - **Turn on** from Off returns to the base mode.
 - Presets are refused while Off, so that an automation never starts an Off thermostat heating.
 - Setting the target temperature: in Auto it holds it until the next schedule period (an override);
@@ -102,8 +105,8 @@ the app.
   which you can do with the *Comfort temperature* and *Economy temperature* entities. In Manual it
   changes the manual setpoint. It is refused during a pause, a vacation (use the *Frost protection
   temperature* or *Vacation temperature* entity, a durable setting) and while Off.
-- A mode or preset change returns once the thermostat has confirmed its new state (5 s at most), so a
-  script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
+- A mode or preset change returns once the thermostat reports the requested state (5 s at most), so
+  a script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
   the mode first.
 - Planned vacations (start and end dates) set in the app are followed and shown; they cannot be set
   from Home Assistant yet.

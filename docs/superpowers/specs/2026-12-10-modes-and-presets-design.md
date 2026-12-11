@@ -23,6 +23,8 @@ Observed on hardware (`PROTOCOL.md` section 7):
   then pause, then end of pause gives manual again (seen on 2026-12-09). The app relies on this.
 - Not tested yet: an override, then a pause spanning a schedule period change, then the end of the
   pause. Whatever the thermostat does there, this design leaves it to the thermostat.
+  (Tested on 2026-12-11, see 0.1.8.1 below: the override comes back if its period is not over,
+  else the thermostat follows the schedule.)
 
 ## Decisions
 
@@ -80,6 +82,7 @@ Rule: to reach a requested mode, first leave the current layer as today (vacatio
 | Off | any preset except None | refused |
 | Manual | `home` | 0, then 6, then the comfort setpoint |
 | Override | `home` | 6, then the comfort setpoint |
+| Override | pause | 4 only (0.1.8.1, as the app) |
 | Pause, vacation | `home` | the exit, then as from the base mode |
 | any | the state it is already in | nothing, as today |
 
@@ -114,8 +117,9 @@ itself.
   - the base mode (last seen, and from `NVM_SCHEDULER_MODE`);
   - preset `home` writes the comfort setpoint;
   - errors that are the user's mistake (refusals) are a distinct exception type.
-  - a mode change waits (5 s at most) for the state read back in the same message, so that a
-    temperature set right after it sees the new mode (added after the code review).
+  - a mode change waits (5 s at most) for the state of the requested mode, so that a temperature
+    set right after it sees the new mode (added after the code review; in 0.1.8.1 the wait no longer
+    ends on the state read back in the same message, which is the old one).
 - `climate.py`: HVAC mode from the base mode; `turn_on` leaves Off only; `set_temperature` applies
   its `hvac_mode` first; refusals raised as
   `ServiceValidationError` with translated messages (shown as a toast in the UI, in the trace of an
@@ -169,3 +173,14 @@ Deployed by the user after the release.
 
 Warn about the three changes visible to automations: None after a pause or vacation no longer
 forces Auto; preset `home` uses the comfort setpoint; presets are refused in Off.
+
+## 0.1.8.1 (after the hardware tests of 2026-12-11)
+
+- The state read back with the commands is answered before they apply (the old state), and leaving
+  a pause for manual goes through the base mode (6, 2, 1). A mode change now waits for the state of
+  the requested mode (`mode_reached`); None and turn on wait for any state other than the one left.
+  A script setting a mode then a temperature failed with "did not confirm its new mode".
+- Pause from an override sends 4 alone, like the app: after the pause the thermostat returns to the
+  override, or drops it itself if its period ended during the pause (both seen on hardware).
+- `docs/PROTOCOL.md`: the app's end of pause is 5 alone; 5, 7, 0 to the zone is its "use the
+  schedule"; turning on from the thermostat's button restarts it.
