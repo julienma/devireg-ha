@@ -228,6 +228,11 @@ async def test_a_temperature_with_a_mode_sets_the_mode_first(
         await fake.message_starting_with(
             dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
         )
+        # As on hardware: the read-back with the old state, the base mode, then manual
+        for state in (ControlState.PAUSE, ControlState.AT_HOME):
+            await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([state])))
+        await asyncio.sleep(0.1)
+        assert not call.done()
         await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.MANUAL])))
         async with asyncio.timeout(5):
             await call

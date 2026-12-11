@@ -17,6 +17,7 @@ from custom_components.devireg.api import (
     DeviRegError,
     RefusedError,
     mode_commands,
+    mode_reached,
 )
 from custom_components.devireg.dominion import Code, ControlMode as M, ControlState as S
 
@@ -98,6 +99,9 @@ VACATION_START = dominion.write_away_cleared() + dominion.write_bool(
         (S.OFF, MODE_MANUAL, MODE_SCHEDULE, cmd(M.OFF_STATE_OFF, M.WEEKLY_SCHEDULE_ON)),
         (S.AT_HOME, MODE_SCHEDULE, MODE_OFF, cmd(M.OFF_STATE_ON)),
         (S.MANUAL, MODE_MANUAL, MODE_PAUSE, cmd(M.FROST_PROTECTION_ON)),
+        # Like the app, a pause leaves an override running under it: the
+        # thermostat returns to it after the pause, or expires it if its period ended
+        (S.AT_HOME_OVERRIDE, MODE_SCHEDULE, MODE_PAUSE, cmd(M.FROST_PROTECTION_ON)),
         (S.AT_HOME, MODE_SCHEDULE, MODE_VACATION, VACATION_START),
         # Already there
         (S.PAUSE, MODE_SCHEDULE, MODE_PAUSE, b""),
@@ -126,3 +130,35 @@ def test_nothing_is_sent_while_not_ready(state) -> None:
     with pytest.raises(DeviRegError) as err:
         mode_commands(state, MODE_SCHEDULE, MODE_SCHEDULE, COMFORT)
     assert not isinstance(err.value, RefusedError)
+
+
+@pytest.mark.parametrize(
+    ("mode", "before", "state", "reached"),
+    [
+        (MODE_MANUAL, S.PAUSE, S.MANUAL, True),
+        # Leaving a pause for manual goes through the base mode first
+        (MODE_MANUAL, S.PAUSE, S.PAUSE, False),
+        (MODE_MANUAL, S.PAUSE, S.AT_HOME, False),
+        (MODE_SCHEDULE, S.MANUAL, S.AT_HOME, True),
+        (MODE_SCHEDULE, S.MANUAL, S.AWAY, True),
+        (MODE_SCHEDULE, S.AT_HOME_OVERRIDE, S.AT_HOME_OVERRIDE, False),
+        (MODE_OVERRIDE, S.AWAY, S.AT_HOME_OVERRIDE, True),
+        (MODE_OVERRIDE, S.MANUAL, S.AWAY, False),
+        (MODE_PAUSE, S.AT_HOME, S.PAUSE, True),
+        (MODE_VACATION, S.AT_HOME, S.VACATION, True),
+        (MODE_OFF, S.AT_HOME, S.OFF, True),
+        (MODE_OFF, S.AT_HOME, S.AT_HOME, False),
+        # None and On: any state other than the one being left
+        (MODE_NONE, S.PAUSE, S.PAUSE, False),
+        (MODE_NONE, S.PAUSE, S.MANUAL, True),
+        (MODE_NONE, S.AT_HOME_OVERRIDE, S.AWAY, True),
+        (MODE_ON, S.OFF, S.OFF, False),
+        (MODE_ON, S.OFF, S.MANUAL, True),
+        # No state (the connection dropped) never confirms
+        (MODE_MANUAL, S.PAUSE, None, False),
+        (MODE_NONE, S.PAUSE, None, False),
+    ],
+)
+def test_a_mode_is_reached_on_its_own_state(mode, before, state, reached) -> None:
+    """Only the requested state confirms a change, not an old or intermediate one."""
+    assert mode_reached(mode, before, state) is reached

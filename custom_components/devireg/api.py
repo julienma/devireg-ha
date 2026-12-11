@@ -61,8 +61,8 @@ COUNTERS = (
 )
 PING_AFTER = 15
 STALE_AFTER = 30
-# A mode change waits this long at most for the thermostat to answer with its
-# new state (usually well under a second through the cloud relay)
+# A mode change waits this long at most for the thermostat to report the
+# requested state (usually well under a second through the cloud relay)
 STATE_CONFIRM_TIMEOUT = 5
 
 
@@ -228,7 +228,27 @@ def mode_commands(
         return out
     if STATE_TO_MODE[state] == mode:
         return b""
+    if mode == MODE_PAUSE and state is ControlState.AT_HOME_OVERRIDE:
+        # Like the app, the pause alone: after it the thermostat returns to the
+        # override, or ends it itself if its period is over
+        return _enter(mode)
     return _leave(state) + _enter(mode)
+
+
+def mode_reached(mode: str, before: ControlState, state: ControlState | None) -> bool:
+    """Whether the thermostat's state shows the requested mode, from state before.
+
+    The state read back with the commands is the old one, and leaving a pause or
+    a vacation for another mode goes through the base mode first: only the
+    requested state confirms. None and turning on confirm on any other state.
+    """
+    if state is None:
+        return False
+    if mode == MODE_NONE:
+        return state is not before
+    if mode == MODE_ON:
+        return state is not ControlState.OFF
+    return STATE_TO_MODE.get(state) == mode
 
 
 @dataclass
@@ -342,7 +362,8 @@ class Thermostat:
         # (see base_mode)
         self._last_base: str | None = None
         # Mode changes waiting for the thermostat's state (see set_mode)
-        self._state_waiters: list[asyncio.Future[None]] = []
+        # Mode changes waiting for their state: (mode, state before, future)
+        self._state_waiters: list[tuple[str, ControlState, asyncio.Future[None]]] = []
 
     # Values
 
@@ -466,7 +487,7 @@ class Thermostat:
         # The base mode may change while disconnected (the app, the screen);
         # the stored copy pushed at the next connection says it then
         self._last_base = None
-        self._wake_state_waiters()
+        self._wake_state_waiters(None, everyone=True)
         if self.connected:
             self.connected = False
             self._house.notify(self)
@@ -620,13 +641,18 @@ class Thermostat:
             _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
             self._house.notify(self)
         if got_state:
-            self._wake_state_waiters()
+            self._wake_state_waiters(self.control_state)
 
-    def _wake_state_waiters(self) -> None:
-        for waiter in self._state_waiters:
-            if not waiter.done():
-                waiter.set_result(None)
-        self._state_waiters.clear()
+    def _wake_state_waiters(self, state: ControlState | None, *, everyone: bool = False) -> None:
+        """Wake the mode changes this state confirms (all of them on disconnection)."""
+        waiting = []
+        for mode, before, waiter in self._state_waiters:
+            if everyone or mode_reached(mode, before, state):
+                if not waiter.done():
+                    waiter.set_result(None)
+            else:
+                waiting.append((mode, before, waiter))
+        self._state_waiters = waiting
 
     def _log_once(self, code: int, what: str, payload: bytes) -> None:
         """Log a code we do not decode once: visible for protocol work, without the noise."""
@@ -730,17 +756,19 @@ class Thermostat:
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if mode == MODE_OVERRIDE and comfort is not None:
             read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
-        # Wait for the state read back, answered once the thermostat has handled
-        # the commands: what follows (a temperature, an automation's next step)
-        # then sees the new mode. Late answers are not an error.
-        confirmed = asyncio.get_running_loop().create_future()
-        self._state_waiters.append(confirmed)
+        # Wait for the requested state, pushed by the thermostat once it has
+        # handled the commands (the read-back answers before, with the old
+        # state): what follows (a temperature, an automation's next step) then
+        # sees the new mode. Late answers are not an error.
+        confirmed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        waiter = (mode, state, confirmed)
+        self._state_waiters.append(waiter)
         try:
             await self._send(out, read_back)
             await asyncio.wait((confirmed,), timeout=STATE_CONFIRM_TIMEOUT)
         finally:
-            if confirmed in self._state_waiters:
-                self._state_waiters.remove(confirmed)
+            if waiter in self._state_waiters:
+                self._state_waiters.remove(waiter)
             confirmed.cancel()
 
 

@@ -177,3 +177,24 @@ async def test_a_mode_change_waits_for_the_new_state(socket_enabled, monkeypatch
         async with asyncio.timeout(1):
             await change
         assert thermostat.control_state is ControlState.MANUAL
+
+
+async def test_an_old_or_intermediate_state_does_not_confirm_a_mode_change(
+    socket_enabled, monkeypatch
+) -> None:
+    """The read-back answers before the commands apply, with the old state; leaving a
+    pause for manual then goes through the base mode (seen on hardware: 6, 2, 1)."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 5)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        change = asyncio.create_task(thermostat.set_mode(MODE_MANUAL))
+        await fake.message_starting_with(
+            dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        )
+        for state in (ControlState.PAUSE, ControlState.AT_HOME):
+            await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([state])))
+            await asyncio.sleep(0.1)
+            assert not change.done()
+        await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.MANUAL])))
+        async with asyncio.timeout(1):
+            await change
+        assert thermostat.control_state is ControlState.MANUAL
