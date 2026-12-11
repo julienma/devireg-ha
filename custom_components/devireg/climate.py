@@ -182,4 +182,5 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         # None ends a pause, vacation or override; the thermostat returns to its base mode
+        # (or to the override a pause was started from)
         await self._call(self.thermostat.set_mode(PRESET_TO_MODE.get(preset_mode, MODE_NONE)))

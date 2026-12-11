@@ -182,5 +182,8 @@ forces Auto; preset `home` uses the comfort setpoint; presets are refused in Off
   A script setting a mode then a temperature failed with "did not confirm its new mode".
 - Pause from an override sends 4 alone, like the app: after the pause the thermostat returns to the
   override, or drops it itself if its period ended during the pause (both seen on hardware).
+  So an explicit mode leaving a pause on the schedule sends 5, 7, then the mode (the app's "use the
+  schedule" is 5, 7, 0): otherwise Auto from such a pause would bring the override back (found by
+  the code review).
 - `docs/PROTOCOL.md`: the app's end of pause is 5 alone; 5, 7, 0 to the zone is its "use the
   schedule"; turning on from the thermostat's button restarts it.

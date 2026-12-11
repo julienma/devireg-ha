@@ -87,9 +87,27 @@ VACATION_START = dominion.write_away_cleared() + dominion.write_bool(
         ),
         # An explicit mode leaves the layer, then forces the mode
         (S.PAUSE, MODE_MANUAL, MODE_SCHEDULE, cmd(M.FROST_PROTECTION_OFF, M.WEEKLY_SCHEDULE_ON)),
-        (S.PAUSE, MODE_SCHEDULE, MODE_MANUAL, cmd(M.FROST_PROTECTION_OFF, M.WEEKLY_SCHEDULE_OFF)),
+        # On the schedule, a pause may hide an override that comes back when
+        # it ends: ended too, as the app's "use the schedule" does
+        (
+            S.PAUSE,
+            MODE_SCHEDULE,
+            MODE_SCHEDULE,
+            cmd(M.FROST_PROTECTION_OFF, M.TEMPORARY_HOME_OFF, M.WEEKLY_SCHEDULE_ON),
+        ),
+        (
+            S.PAUSE,
+            MODE_SCHEDULE,
+            MODE_MANUAL,
+            cmd(M.FROST_PROTECTION_OFF, M.TEMPORARY_HOME_OFF, M.WEEKLY_SCHEDULE_OFF),
+        ),
         (S.VACATION, MODE_SCHEDULE, MODE_PAUSE, VACATION_END + cmd(M.FROST_PROTECTION_ON)),
-        (S.PAUSE, MODE_SCHEDULE, MODE_VACATION, cmd(M.FROST_PROTECTION_OFF) + VACATION_START),
+        (
+            S.PAUSE,
+            MODE_SCHEDULE,
+            MODE_VACATION,
+            cmd(M.FROST_PROTECTION_OFF, M.TEMPORARY_HOME_OFF) + VACATION_START,
+        ),
         (
             S.AT_HOME_OVERRIDE,
             MODE_SCHEDULE,

@@ -198,7 +198,8 @@ def mode_commands(
     """What to send to go from state (over base mode) to the requested mode.
 
     Like the app, None only ends a pause, vacation or override and turning on
-    only leaves Off: the thermostat returns to its base mode by itself. An
+    only leaves Off: the thermostat returns by itself to its base mode (or to
+    the override a pause was started from, if its period is not over). An
     explicit mode ends the current layer, then forces the mode. Presets are
     refused while Off. The override ("comfort until the next period") uses the
     comfort setpoint, written after the override command: the other way round
@@ -232,6 +233,10 @@ def mode_commands(
         # Like the app, the pause alone: after it the thermostat returns to the
         # override, or ends it itself if its period is over
         return _enter(mode)
+    if state is ControlState.PAUSE and base == MODE_SCHEDULE:
+        # An override may be waiting under the pause and come back when it
+        # ends: end it too, as the app's "use the schedule" does (5, 7, 0)
+        return _leave(state) + _leave(ControlState.AT_HOME_OVERRIDE) + _enter(mode)
     return _leave(state) + _enter(mode)
 
 
@@ -361,8 +366,8 @@ class Thermostat:
         # Base mode last seen on this connection, for pauses, vacations and off
         # (see base_mode)
         self._last_base: str | None = None
-        # Mode changes waiting for the thermostat's state (see set_mode)
-        # Mode changes waiting for their state: (mode, state before, future)
+        # Mode changes waiting for their state (see set_mode): (mode, state
+        # before, future)
         self._state_waiters: list[tuple[str, ControlState, asyncio.Future[None]]] = []
 
     # Values

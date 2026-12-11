@@ -253,10 +253,11 @@ pause (command 5), vacation (`SCHEDULER_AWAY` with both dates invalid and
 3): the thermostat returns to its base mode by itself. An explicit mode first ends the current layer,
 then sends the mode (manual 1, schedule 0, pause 4, off 2, vacation: `SCHEDULER_AWAY` cleared and
 `SCHEDULER_AWAY_ISPLANNED = true`, which starts it now). A pause from an override is command 4
-alone, as the app does: the override stays underneath (see below). The override ("comfort until the
-next period") is command 6 then `SETPOINT_TEMPORARY` = the comfort setpoint, after command 0 if the
-base mode is manual. Presets are refused while off. In configuring or fatal states, do not send mode
-commands.
+alone, as the app does: the override stays underneath (see below), so an explicit mode leaving a
+pause on the schedule also sends command 7 after 5, as the app's "use the schedule" does. The
+override ("comfort until the next period") is command 6 then `SETPOINT_TEMPORARY` = the comfort
+setpoint, after command 0 if the base mode is manual. Presets are refused while off. In configuring
+or fatal states, do not send mode commands.
 
 **State after a command** **[obs]**: `SCHEDULER_CONTROL_INFO` read in the same message as the commands
 is answered **before** they apply, with the old state. The thermostat then pushes each new state
