@@ -396,7 +396,7 @@ once at debug).
 | WIFI | 29803 | WIFI_SKIP_AP_MODE | 1 boolean ? ??? |  |  |
 | WIFI | 29805 | WIFI_UPDATE_CONNECTED_STRENGTH | 1 byte Perhaps used as a command ? |  |  |
 | MDG | 1010 | MDG_ERROR_CODE | 2 short Error code from MDG. Cloud connection perhaps ? | decoded (short) |  |
-| MDG | 29825 | MDG_CONNECTED_TO_SERVER | 1 boolean MDG cloud connection presence | ignored on receive | flips 0/1 every ~7 s regardless of the real link |
+| MDG | 29825 | MDG_CONNECTED_TO_SERVER | 1 boolean MDG cloud connection presence | ignored on receive | on thermostats that keep dropping out, pushed as 0 every ~7.6 s with `SYSTEM_MDG_CONNECT_PROGRESS` and `MDG_SERVER_DISCONNECT_COUNT` + 1, while the relay tunnel still works; not pushed by healthy ones [obs 2026-12-13] |
 | MDG | 29826 | MDG_SHOULD_CONNECT | 1 boolean ? Disables cloud operation ??? |  |  |
 | MDG | 29828 | MDG_PAIRING_COUNT | 1 int Number of active pairings | decoded (count) |  |
 | MDG | 29952… | MDG_PAIRING_n_ID | 33 byte[] Peer ID for this pairing |  |  |
@@ -413,7 +413,7 @@ once at debug).
 | MDG | 30470 | MDG_CONNECTION_COUNT | 1 byte Number of active connections | decoded (byte) | 1 with this fork alone, 2 while the app is connected too |
 | MDG | 30471 | MDG_PENDING_PAIRING | 33 byte[] ? Looks like peer ID; purpose is unknown. Reads zeroes on my device |  |  |
 | MDG | 30472 | MDG_ADD_PAIRING | 33 byte[] Original app always sets this to own peerID upon connection. Purpose is not known. |  |  |
-| MDG | 30473 | MDG_SERVER_DISCONNECT_COUNT | 2 short ? The name is self-descriptive, reads 0 on my device | decoded (count) |  |
+| MDG | 30473 | MDG_SERVER_DISCONNECT_COUNT | 2 short ? The name is self-descriptive, reads 0 on my device | decoded (count) | since the last restart: 0–1 on healthy thermostats, +1 every ~7.6 s (~11,000 a day) on those that keep dropping out [obs 2026-12-13] |
 | MDG | 30474 | MDG_PAIRING_NOTIFICATION_TOKEN | 255 |  |  |
 | MDG | 30475 | MDG_PAIRING_NOTIFICATION_SUBSCRIPTIONS | 4 |  |  |
 | MDG | 30496 | MDG_PAIRING_DESCRIPTION | 33 |  |  |
@@ -463,7 +463,7 @@ once at debug).
 | DOMINION_SYSTEM | 29268 | SYSTEM_UI_SAFETY_LOCK |  | decoded (bool), written |  |
 | DOMINION_SYSTEM | 29269 | NVM_CONSUMPTION_HISTORY |  |  |  |
 | DOMINION_SYSTEM | 29270 | NVM_POWER_CONSUMPTION_HISTORY_LAST_SAVED_DAY |  |  |  |
-| DOMINION_SYSTEM | 29271 | SYSTEM_MDG_CONNECT_PROGRESS |  | named | pushed with the flag above (value 4) |
+| DOMINION_SYSTEM | 29271 | SYSTEM_MDG_CONNECT_PROGRESS |  | named | pushed with the flag above (value 4 seen earlier, 3 on a thermostat stuck reconnecting) |
 | DOMINION_SYSTEM | 29272 | SYSTEM_MDG_CONNECT_PROGRESS_MAX |  |  |  |
 | DOMINION_SYSTEM | 29273 | SYSTEM_MDG_CONNECT_ERROR |  | decoded (count) |  |
 | DOMINION_SYSTEM | 29274 | SYSTEM_MDG_LOG_UNTIL |  |  |  |
@@ -504,12 +504,16 @@ once at debug).
   Importing an existing identity reuses its slot.
 - **Idle tunnels are closed after 60 s** (official docs). Thermostats push data every second anyway;
   the fork reads a value after 15 s of silence and reconnects after 30 s.
-- **What thermostats push** [obs]: their clock and runtime stats every second; the cloud flag (flipping)
-  and its connect progress every ~7 s; room, floor, top, bottom and uncompensated temperatures every
+- **What thermostats push** [obs]: their clock and runtime stats every second; on thermostats that keep
+  dropping out, every ~7.6 s, the cloud flag at 0, its connect progress and the server disconnect count
+  + 1 (the firmware keeps failing to reconnect to the server while the relay tunnel still works); room, floor, top, bottom and uncompensated temperatures every
   ~20 s, in hundredths of a degree; Wi-Fi strength regularly; any changed setting or state at once.
   Energy and other counters are **not** pushed: read them (the fork polls every 5 minutes).
 - **Thermostats briefly leave the grid** [obs]: some thermostats drop their own cloud link several times
   a day ("connection closed by peer", then code 1 refusals for 10–90 s). Real outages last 25–80 s.
+  They are restarts: `SYSTEM_RUNTIME_INFO_SYSTEM_RESETS` goes up by 1 in the same hour, 2–3 times a day
+  on the thermostats whose server disconnect count climbs, about once a day or less elsewhere
+  (2026-12-13). Wi-Fi disconnections: 0 or 1 on every thermostat.
 - **No local control.** The official library can call a peer on the LAN (`mdg_place_call_local`), but
   its docs only describe unpaired local callers for bootstrap / access-point mode (the DEVIComm demo
   uses protocol `wifi-bootstrap`, "DeviSmart app uses this when connecting locally"). Tried in 2026-12

@@ -70,7 +70,12 @@ thermostat, the number and duration of outages since Home Assistant started.
 
 For thermostats that keep going offline, three diagnostic sensors (disabled
 by default) show the firmware's Wi-Fi disconnections, cloud disconnections and
-restarts. A thermostat clock that drifts by more than 2 minutes, which shifts
+restarts, counted since the thermostat last restarted. On a healthy thermostat
+the cloud disconnections stay near 0. On one that keeps going offline they can
+climb every 7 to 8 seconds, around 11,000 a day: the thermostat keeps failing
+to reconnect to the Danfoss server, even while Home Assistant still reaches it,
+and it restarts on its own a few times a day. Home Assistant sees those
+restarts as outages of a minute or so. A thermostat clock that drifts by more than 2 minutes, which shifts
 its weekly schedule, is reported once in the log.
 
 The climate entity's `schedule_period` attribute is `comfort` or `economy`
