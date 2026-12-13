@@ -774,6 +774,15 @@ class Thermostat:
         try:
             await self._send(out, read_back)
             await asyncio.wait((confirmed,), timeout=STATE_CONFIRM_TIMEOUT)
+            if not confirmed.done():
+                # Ignored or slow commands would otherwise only show as a wait
+                _LOGGER.debug(
+                    "%s did not report mode %s within %s s (state %s)",
+                    self.name,
+                    mode,
+                    STATE_CONFIRM_TIMEOUT,
+                    self.control_state,
+                )
         finally:
             if waiter in self._state_waiters:
                 self._state_waiters.remove(waiter)

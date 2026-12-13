@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 
 import pytest
 
@@ -198,3 +199,11 @@ async def test_an_old_or_intermediate_state_does_not_confirm_a_mode_change(
         async with asyncio.timeout(1):
             await change
         assert thermostat.control_state is ControlState.MANUAL
+
+
+async def test_a_mode_change_not_confirmed_in_time_is_logged(socket_enabled, caplog) -> None:
+    """Commands the thermostat ignores would otherwise only show as a 5 s wait."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg.api")
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, _fake):
+        await thermostat.set_mode(MODE_MANUAL)
+    assert "did not report mode manual" in caplog.text
