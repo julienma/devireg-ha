@@ -240,6 +240,30 @@ async def test_a_temperature_with_a_mode_sets_the_mode_first(
         assert (await fake.message_starting_with(setpoint)).startswith(setpoint)
 
 
+async def test_a_temperature_is_not_sent_when_auto_is_not_confirmed_from_a_pause(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    """During a pause the card already shows Auto: the mode itself must be confirmed."""
+    async with house_with(hass, ControlState.PAUSE) as fake:
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": "climate.bathroom", "temperature": 20, "hvac_mode": "auto"},
+                blocking=True,
+            )
+        assert not isinstance(err.value, ServiceValidationError)
+        await asyncio.sleep(0.1)
+        mode = ControlMode
+        assert _writes(fake) == [
+            b"".join(
+                dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, c)
+                for c in (mode.FROST_PROTECTION_OFF, mode.TEMPORARY_HOME_OFF, mode.WEEKLY_SCHEDULE_ON)
+            )
+            + STATE_READ_BACK
+        ]
+
+
 async def test_a_temperature_with_off_is_refused_before_turning_off(
     hass: HomeAssistant, socket_enabled
 ) -> None:

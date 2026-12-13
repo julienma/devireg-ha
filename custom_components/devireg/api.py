@@ -104,7 +104,8 @@ MODE_VACATION = "vacation"
 MODE_PAUSE = "pause"
 MODE_OFF = "off"
 # Requests that are not modes: end the current pause, vacation or override
-# (the thermostat returns to its base mode), and leave Off
+# (the thermostat returns to its base mode, or to the override a pause was
+# started from), and leave Off
 MODE_NONE = "none"
 MODE_ON = "on"
 
@@ -120,7 +121,8 @@ STATE_TO_MODE = {
 
 # The durable mode under pauses, vacations and off: the weekly schedule on
 # (overrides included) or off (manual). The thermostat returns to it by itself
-# when a pause, a vacation or off ends.
+# when a pause, a vacation or off ends (after a pause started from an override,
+# to that override if its period is not over).
 STATE_TO_BASE = {
     ControlState.MANUAL: MODE_MANUAL,
     ControlState.AT_HOME: MODE_SCHEDULE,
@@ -703,8 +705,9 @@ class Thermostat:
     async def _send(self, data: bytes, read_back: tuple[Code, ...] = ()) -> None:
         """Send a command, asking in the same message for the values it changed.
 
-        The answers update the entities with what the thermostat accepted,
-        instead of waiting for it to push them.
+        The answers update the entities without waiting for the thermostat to
+        push them. SCHEDULER_CONTROL_INFO is answered before mode commands
+        apply, with the old state (see set_mode, which waits for the new one).
         """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")

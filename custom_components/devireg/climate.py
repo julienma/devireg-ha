@@ -160,9 +160,11 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
             # Validated like the set_hvac_mode service (set_temperature accepts
             # any HVAC mode)
             await self.async_handle_set_hvac_mode_service(hvac_mode)
-            if self.hvac_mode != hvac_mode:
+            if self.thermostat.mode != HVAC_TO_MODE[hvac_mode]:
                 # Not confirmed in time: the temperature would go to the old
-                # mode's setpoint (in Auto, an override back on the schedule)
+                # mode's setpoint (in Auto, an override back on the schedule).
+                # The mode, not hvac_mode: during a pause, a vacation or an
+                # override hvac_mode already shows the base mode
                 raise HomeAssistantError(f"{self.thermostat.name} did not confirm its new mode")
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             await self._call(self.thermostat.set_target_temperature(temperature))
