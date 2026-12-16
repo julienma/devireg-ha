@@ -68,6 +68,12 @@ STALE_AFTER = 30
 # A mode change waits this long at most for the thermostat to report the
 # requested state (usually well under a second through the cloud relay)
 STATE_CONFIRM_TIMEOUT = 5
+# Asked back with every vacation command
+VACATION_READ_BACK = (
+    Code.SCHEDULER_AWAY,
+    Code.SCHEDULER_AWAY_ISPLANNED,
+    Code.SCHEDULER_CONTROL_INFO,
+)
 
 
 class DeviRegError(Exception):
@@ -789,10 +795,18 @@ class Thermostat:
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if mode == MODE_OVERRIDE and comfort is not None:
             read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
-        # Wait for the requested state, pushed by the thermostat once it has
-        # handled the commands (the read-back answers before, with the old
-        # state): what follows (a temperature, an automation's next step) then
-        # sees the new mode. Late answers are not an error.
+        await self._send_and_confirm(out, read_back, mode, state)
+
+    async def _send_and_confirm(
+        self, out: bytes, read_back: tuple[Code, ...], mode: str, state: ControlState
+    ) -> None:
+        """Send, then wait for the state that shows mode (see mode_reached).
+
+        The state is pushed by the thermostat once it has handled the commands
+        (the read-back answers before, with the old state): what follows (a
+        temperature, an automation's next step) then sees the new mode. Late
+        answers are not an error.
+        """
         confirmed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         waiter = (mode, state, confirmed)
         self._state_waiters.append(waiter)
@@ -812,6 +826,48 @@ class Thermostat:
             if waiter in self._state_waiters:
                 self._state_waiters.remove(waiter)
             confirmed.cancel()
+
+    async def set_vacation(self, start: datetime, end: datetime) -> bool:
+        """Plan a vacation from start to end, like the app's "Planifier la période".
+
+        The thermostat starts and ends it by itself, back to its base mode.
+        One that is Off is left alone (False): it is already as low as it
+        goes. Waits for the vacation state when the vacation starts now.
+        """
+        # Values outlive the connection: an Off seen before an outage must not
+        # hide a thermostat that did not get the vacation
+        if not self.connected:
+            raise DeviRegError(f"{self.name} is not connected")
+        state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot plan a vacation right now")
+        if state is ControlState.OFF:
+            return False
+        out = dominion.write_away(start, end) + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, True
+        )
+        if start <= datetime.now(UTC):
+            # Like preset away (mode_commands): end a pause or an override
+            # first, and an override waiting under a pause on the schedule
+            if state is ControlState.PAUSE and self.base_mode == MODE_SCHEDULE:
+                out = _leave(state) + _leave(ControlState.AT_HOME_OVERRIDE) + out
+            elif state in (ControlState.PAUSE, ControlState.AT_HOME_OVERRIDE):
+                out = _leave(state) + out
+            await self._send_and_confirm(out, VACATION_READ_BACK, MODE_VACATION, state)
+        else:
+            await self._send(out, VACATION_READ_BACK)
+        return True
+
+    async def cancel_vacation(self) -> None:
+        """Clear the vacation period, planned or under way (like the app)."""
+        state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot cancel a vacation right now")
+        out = _leave(ControlState.VACATION)
+        if state is ControlState.VACATION:
+            await self._send_and_confirm(out, VACATION_READ_BACK, MODE_NONE, state)
+        else:
+            await self._send(out, VACATION_READ_BACK)
 
 
 class DeviRegHouse:

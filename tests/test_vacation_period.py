@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,8 +10,11 @@ import pytest
 
 from custom_components.devireg import api, dominion
 from custom_components.devireg.api import DeviRegHouse, Room
-from custom_components.devireg.dominion import Code, ControlState
+from custom_components.devireg.dominion import Code, ControlMode, ControlState
 from custom_components.devireg.sdg import generate_private_key
+
+from .test_protocol import _packet
+from .test_readback import thermostat_in
 
 # Thursday: isoweekday 4
 CHRISTMAS_EVE = datetime(2026, 12, 24, 17, 30, 5, tzinfo=UTC)
@@ -115,3 +119,89 @@ def test_the_period_is_polled_with_the_counters() -> None:
     """Pushed on connection; polled in case the app changes it without a push."""
     assert Code.SCHEDULER_AWAY in api.COUNTERS
     assert Code.SCHEDULER_AWAY_ISPLANNED in api.COUNTERS
+
+
+VACATION_READ_BACK = (
+    dominion.read_request(Code.SCHEDULER_AWAY)
+    + dominion.read_request(Code.SCHEDULER_AWAY_ISPLANNED)
+    + dominion.read_request(Code.SCHEDULER_CONTROL_INFO)
+)
+
+
+def _soon(**delta) -> datetime:
+    return datetime.now(UTC).replace(microsecond=0) + timedelta(**delta)
+
+
+async def test_a_planned_vacation_writes_the_period_then_planned(socket_enabled) -> None:
+    start, end = _soon(days=1), _soon(days=8)
+    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+        assert await thermostat.set_vacation(start, end) is True
+        out = dominion.write_away(start, end) + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, True
+        )
+        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK
+
+
+async def test_a_vacation_starting_now_waits_for_the_vacation_state(
+    socket_enabled, monkeypatch
+) -> None:
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 5)
+    start, end = _soon(), _soon(days=8)
+    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+        change = asyncio.create_task(thermostat.set_vacation(start, end))
+        await fake.message_starting_with(dominion.write_away(start, end))
+        await asyncio.sleep(0.1)
+        assert not change.done()
+        await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.VACATION])))
+        async with asyncio.timeout(1):
+            assert await change is True
+
+
+async def test_a_vacation_starting_now_ends_a_pause_first(socket_enabled, monkeypatch) -> None:
+    """Like preset away: the pause, and an override waiting under it, end first."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
+    start, end = _soon(), _soon(days=8)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        leave = dominion.write_byte(
+            Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF
+        ) + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
+        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+
+
+async def test_a_future_vacation_leaves_a_pause_alone(socket_enabled) -> None:
+    start, end = _soon(days=1), _soon(days=8)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        assert await fake.message_starting_with(dominion.write_away(start, end))
+
+
+async def test_an_off_thermostat_gets_no_vacation(socket_enabled) -> None:
+    """Already as low as it goes; a whole-house vacation must not fail for it."""
+    async with thermostat_in(ControlState.OFF) as (thermostat, fake):
+        assert await thermostat.set_vacation(_soon(days=1), _soon(days=8)) is False
+        await asyncio.sleep(0.1)
+        assert [m for m in fake.received if m[:1] == b"\x00"] == []
+
+
+async def test_cancelling_clears_the_period_and_planned(socket_enabled) -> None:
+    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+        await thermostat.cancel_vacation()
+        out = dominion.write_away_cleared() + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, False
+        )
+        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK
+
+
+async def test_cancelling_a_vacation_under_way_waits_for_it_to_end(
+    socket_enabled, monkeypatch
+) -> None:
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 5)
+    async with thermostat_in(ControlState.VACATION) as (thermostat, fake):
+        change = asyncio.create_task(thermostat.cancel_vacation())
+        await fake.message_starting_with(dominion.write_away_cleared())
+        await asyncio.sleep(0.1)
+        assert not change.done()
+        await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.AT_HOME])))
+        async with asyncio.timeout(1):
+            await change
