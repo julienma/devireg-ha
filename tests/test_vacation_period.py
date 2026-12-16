@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.devireg import api, dominion
-from custom_components.devireg.api import DeviRegHouse, Room
+from custom_components.devireg.api import DeviRegError, DeviRegHouse, Room
 from custom_components.devireg.dominion import Code, ControlMode, ControlState
 from custom_components.devireg.sdg import generate_private_key
 
@@ -47,6 +47,11 @@ def test_an_immediate_vacation_has_a_start_and_no_end() -> None:
 def test_an_empty_period() -> None:
     assert dominion.decode_value(dominion.INTERVAL, bytes(14)) == (None, None)
     assert dominion.write_away_cleared() == dominion.write(Code.SCHEDULER_AWAY, bytes(14))
+
+
+def test_a_date_without_a_time_zone_is_rejected() -> None:
+    with pytest.raises(ValueError, match="time zone"):
+        dominion.encode_date(datetime(2026, 12, 24, 17, 30))
 
 
 def test_a_short_period_is_rejected() -> None:
@@ -87,7 +92,7 @@ def test_a_planned_vacation() -> None:
 
 def test_a_vacation_under_way() -> None:
     period = (NOW - timedelta(days=1), NOW + timedelta(days=8))
-    assert _thermostat(period, True).vacation_period(NOW) == period
+    assert _thermostat(period, True, ControlState.VACATION).vacation_period(NOW) == period
 
 
 def test_an_immediate_vacation_has_no_end() -> None:
@@ -106,6 +111,17 @@ def test_a_past_period_left_by_the_thermostat_is_no_vacation() -> None:
     assert _thermostat(period, True).vacation_period(NOW) == (None, None)
 
 
+def test_a_cancelled_vacation_under_way_is_no_vacation() -> None:
+    """The thermostat may write the original period back, planned, on a cancel."""
+    period = (NOW - timedelta(days=1), NOW + timedelta(days=8))
+    assert _thermostat(period, True).vacation_period(NOW) == (None, None)
+
+
+def test_a_vacation_under_way_with_an_end() -> None:
+    period = (NOW - timedelta(days=1), NOW + timedelta(days=8))
+    assert _thermostat(period, True, ControlState.VACATION).vacation_period(NOW) == period
+
+
 def test_a_period_not_planned_is_no_vacation() -> None:
     period = (NOW + timedelta(days=1), NOW + timedelta(days=8))
     assert _thermostat(period, False).vacation_period(NOW) == (None, None)
@@ -121,11 +137,16 @@ def test_the_period_is_polled_with_the_counters() -> None:
     assert Code.SCHEDULER_AWAY_ISPLANNED in api.COUNTERS
 
 
-VACATION_READ_BACK = (
+VACATION_READ_BACK_REQUESTS = (
     dominion.read_request(Code.SCHEDULER_AWAY)
     + dominion.read_request(Code.SCHEDULER_AWAY_ISPLANNED)
     + dominion.read_request(Code.SCHEDULER_CONTROL_INFO)
 )
+
+
+def _writes(fake) -> list[bytes]:
+    """Messages that change something (reads start with 1)."""
+    return [m for m in fake.received if m[:1] == b"\x00"]
 
 
 def _soon(**delta) -> datetime:
@@ -139,7 +160,7 @@ async def test_a_planned_vacation_writes_the_period_then_planned(socket_enabled)
         out = dominion.write_away(start, end) + dominion.write_bool(
             Code.SCHEDULER_AWAY_ISPLANNED, True
         )
-        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK
+        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK_REQUESTS
 
 
 async def test_a_vacation_starting_now_waits_for_the_vacation_state(
@@ -181,7 +202,7 @@ async def test_an_off_thermostat_gets_no_vacation(socket_enabled) -> None:
     async with thermostat_in(ControlState.OFF) as (thermostat, fake):
         assert await thermostat.set_vacation(_soon(days=1), _soon(days=8)) is False
         await asyncio.sleep(0.1)
-        assert [m for m in fake.received if m[:1] == b"\x00"] == []
+        assert _writes(fake) == []
 
 
 async def test_cancelling_clears_the_period_and_planned(socket_enabled) -> None:
@@ -190,7 +211,7 @@ async def test_cancelling_clears_the_period_and_planned(socket_enabled) -> None:
         out = dominion.write_away_cleared() + dominion.write_bool(
             Code.SCHEDULER_AWAY_ISPLANNED, False
         )
-        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK
+        assert await fake.message_starting_with(out) == out + VACATION_READ_BACK_REQUESTS
 
 
 async def test_cancelling_a_vacation_under_way_waits_for_it_to_end(
@@ -205,3 +226,30 @@ async def test_cancelling_a_vacation_under_way_waits_for_it_to_end(
         await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.AT_HOME])))
         async with asyncio.timeout(1):
             await change
+
+
+async def test_a_vacation_starting_now_ends_an_override_first(socket_enabled, monkeypatch) -> None:
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
+    start, end = _soon(), _soon(days=8)
+    async with thermostat_in(ControlState.AT_HOME_OVERRIDE) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        leave = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
+        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+
+
+async def test_a_vacation_starting_now_ends_a_pause_on_a_manual_base(
+    socket_enabled, monkeypatch
+) -> None:
+    """No override waits under a pause on a manual base: only the pause ends."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
+    start, end = _soon(), _soon(days=8)
+    manual = _packet(Code.NVM_SCHEDULER_MODE, bytes([1, ControlState.PAUSE, ControlState.MANUAL, 1]))
+    async with thermostat_in(ControlState.PAUSE, manual) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        leave = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
+        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+
+
+async def test_a_thermostat_that_is_not_connected_gets_no_vacation() -> None:
+    with pytest.raises(DeviRegError):
+        await _thermostat().set_vacation(_soon(days=1), _soon(days=8))

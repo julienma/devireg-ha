@@ -89,10 +89,12 @@ optional.
 - Each climate entity gets two attributes, `vacation_start` and `vacation_end` (datetimes in ISO
   format, or `None`). They are filled only when `ISPLANNED` is true **and** the period is not over:
   - planned vacation: both dates;
-  - immediate vacation: only `vacation_start` (the date the thermostat filled in), and only while
-    the thermostat is in vacation: a period with no end never gets past;
-  - a period whose end is past (what the thermostat writes back after a cancel or after a vacation
-    ends): both `None`, so a dashboard never shows a ghost vacation.
+  - vacation under way (start past): shown only while the thermostat is in vacation. After a
+    cancel or an end the thermostat writes a period back, still planned (the past one, or the
+    original one with its end still ahead), so a past start outside a vacation is hidden. This also
+    covers an immediate vacation (only `vacation_start`, no end) written back after it ends;
+  - a period whose end is past: both `None`, so a dashboard never shows a ghost vacation;
+  - a vacation paused or turned off meanwhile is hidden too (accepted).
 
 ## Hardware checks
 
@@ -110,6 +112,8 @@ release. They go into `ESSAI.md` as a new section.
 4. **Future start during an override or a pause**: what the thermostat does at the start (to
    document, not a blocker).
 5. **Cancel a future vacation**: nothing left, in HA nor in the app.
+6. **Cancel a dated vacation under way**: what period the thermostat writes back (the rule above
+   hides it either way).
 
 ## Tests
 

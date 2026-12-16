@@ -333,6 +333,9 @@ def encode_date(value: datetime | None) -> bytes:
     """A date as the thermostat stores it: valid flag, then UTC to the second."""
     if value is None:
         return bytes(DATE_SIZE)
+    if value.tzinfo is None:
+        # astimezone would assume the local zone, which is not the caller's intent
+        raise ValueError("Vacation dates need a time zone")
     utc = value.astimezone(UTC)
     return bytes(
         [

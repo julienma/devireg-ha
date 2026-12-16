@@ -378,7 +378,7 @@ class Thermostat:
         # Base mode last seen on this connection, for pauses, vacations and off
         # (see base_mode)
         self._last_base: str | None = None
-        # Mode changes waiting for their state (see set_mode): (mode, state
+        # Mode changes waiting for their state (see _send_and_confirm): (mode, state
         # before, future)
         self._state_waiters: list[tuple[str, ControlState, asyncio.Future[None]]] = []
 
@@ -432,19 +432,21 @@ class Thermostat:
     ) -> tuple[datetime | None, datetime | None]:
         """(start, end) of the vacation planned or under way, else (None, None).
 
-        An immediate vacation has a start (filled in by the thermostat) and no
-        end. After a vacation ends or is cancelled the thermostat keeps the
-        past period, still marked planned: a period whose end is past is none,
-        and so is one with no end outside a vacation (it never gets past).
+        After a cancel or the end the thermostat writes a period back, still
+        marked planned: the past one, or the original one of a vacation
+        cancelled under way (its end still ahead). A start in the past only
+        counts while the thermostat is in vacation, and an immediate vacation
+        has no end; a period whose end is past is none. A vacation paused or
+        turned off meanwhile is hidden too, which is accepted.
         """
         period = self.values.get(Code.SCHEDULER_AWAY)
         if not self.values.get(Code.SCHEDULER_AWAY_ISPLANNED) or period is None:
             return None, None
         start, end = period
-        if end is None:
-            if self.control_state is not ControlState.VACATION:
-                return None, None
-        elif end <= (now or datetime.now(UTC)):
+        now = now or datetime.now(UTC)
+        if start is not None and start <= now and self.control_state is not ControlState.VACATION:
+            return None, None
+        if end is not None and end <= now:
             return None, None
         return start, end
 
@@ -738,7 +740,7 @@ class Thermostat:
 
         The answers update the entities without waiting for the thermostat to
         push them. SCHEDULER_CONTROL_INFO is answered before mode commands
-        apply, with the old state (see set_mode, which waits for the new one).
+        apply, with the old state (see _send_and_confirm, which waits for the new one).
         """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")
@@ -798,7 +800,7 @@ class Thermostat:
         await self._send_and_confirm(out, read_back, mode, state)
 
     async def _send_and_confirm(
-        self, out: bytes, read_back: tuple[Code, ...], mode: str, state: ControlState
+        self, out: bytes, read_back: tuple[Code, ...], mode: str, before: ControlState
     ) -> None:
         """Send, then wait for the state that shows mode (see mode_reached).
 
@@ -808,7 +810,7 @@ class Thermostat:
         answers are not an error.
         """
         confirmed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        waiter = (mode, state, confirmed)
+        waiter = (mode, before, confirmed)
         self._state_waiters.append(waiter)
         try:
             await self._send(out, read_back)
@@ -846,6 +848,9 @@ class Thermostat:
         out = dominion.write_away(start, end) + dominion.write_bool(
             Code.SCHEDULER_AWAY_ISPLANNED, True
         )
+        # Decided on Home Assistant's clock: a thermostat whose clock is behind
+        # starts the vacation when its own clock reaches the start (the wait
+        # then only logs at debug)
         if start <= datetime.now(UTC):
             # Like preset away (mode_commands): end a pause or an override
             # first, and an override waiting under a pause on the schedule
