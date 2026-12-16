@@ -139,6 +139,10 @@ WIZARD = "wizard"
 COUNT = "count"
 # Seconds, minutes, hours, day | weekday << 5, month, year - 2000, in UTC
 DATETIME = "datetime"
+# Vacation period (SCHEDULER_AWAY, 14 bytes): start then end, each a valid
+# flag (0: no date) and a DATETIME
+INTERVAL = "interval"
+DATE_SIZE = 7
 # NVM_SCHEDULER_MODE, 4 bytes, observed (no other client decodes it): base mode
 # (0 schedule, 1 manual), state, previous state, unknown (always 1 so far).
 # Written on thermostat start, off and pause on/off, and pushed then and on
@@ -193,6 +197,7 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.SCHEDULER_SETPOINT_MAX_FLOOR: (MsgClass.DOMINION_SCHEDULER, DECIMAL),
     Code.SCHEDULER_SETPOINT_TEMPORARY: (MsgClass.DOMINION_SCHEDULER, DECIMAL),
     Code.SCHEDULER_AWAY_ISPLANNED: (MsgClass.DOMINION_SCHEDULER, BOOL),
+    Code.SCHEDULER_AWAY: (MsgClass.DOMINION_SCHEDULER, INTERVAL),
     Code.LOG_ENERGY_CONSUMPTION_TOTAL: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_30DAYS: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_7DAYS: (MsgClass.DOMINION_LOGS, UINT),
@@ -258,6 +263,10 @@ def decode_value(kind: str, payload: bytes) -> Any:
         return datetime(
             year + 2000, month, day & 31, hour & 63, minute, second, tzinfo=UTC
         )
+    if kind == INTERVAL:
+        if len(payload) < 2 * DATE_SIZE:
+            raise ValueError("Short vacation period")
+        return _decode_date(payload[:DATE_SIZE]), _decode_date(payload[DATE_SIZE : 2 * DATE_SIZE])
     if kind == WIZARD:
         # Installer setup, sent as an array: length byte, then sensor type,
         # regulation type, flooring type, room type, output power.
@@ -274,9 +283,12 @@ def decode_value(kind: str, payload: bytes) -> Any:
     raise ValueError(kind)
 
 
+def _decode_date(raw: bytes) -> datetime | None:
+    return decode_value(DATETIME, raw[1:]) if raw[0] else None
+
+
 # Message class of named codes that are not decoded (written only, or only named)
 _CLASS_ONLY: dict[Code, MsgClass] = {
-    Code.SCHEDULER_AWAY: MsgClass.DOMINION_SCHEDULER,
     Code.SYSTEM_TIME: MsgClass.DOMINION_SYSTEM,
     Code.NVM_RUNTIME_STATS: MsgClass.DOMINION_SYSTEM,
     Code.SYSTEM_MDG_CONNECT_PROGRESS: MsgClass.DOMINION_SYSTEM,
@@ -317,6 +329,29 @@ def write_byte(code: Code, value: int) -> bytes:
     return write(code, bytes([value & 0xFF]))
 
 
+def encode_date(value: datetime | None) -> bytes:
+    """A date as the thermostat stores it: valid flag, then UTC to the second."""
+    if value is None:
+        return bytes(DATE_SIZE)
+    utc = value.astimezone(UTC)
+    return bytes(
+        [
+            1,
+            utc.second,
+            utc.minute,
+            utc.hour,
+            utc.isoweekday() << 5 | utc.day,
+            utc.month,
+            utc.year - 2000,
+        ]
+    )
+
+
+def write_away(start: datetime | None, end: datetime | None) -> bytes:
+    """Set the vacation period; no dates clears it."""
+    return write(Code.SCHEDULER_AWAY, encode_date(start) + encode_date(end))
+
+
 def write_away_cleared() -> bytes:
     """Clear the vacation period (two 'invalid date' entries)."""
-    return write(Code.SCHEDULER_AWAY, bytes(14))
+    return write_away(None, None)

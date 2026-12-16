@@ -80,7 +80,7 @@ async def test_house_end_to_end(socket_enabled) -> None:
         + _packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.AT_HOME]))
         + _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2200).to_bytes(2, "little"))
         + _packet(Code.SYSTEM_HEATING_INFO, b"\x01")
-        # Real thermostats also report codes we only write (seen on hardware)
+        # Real thermostats push their (empty) vacation period on connection
         + _packet(Code.SCHEDULER_AWAY, bytes(14))
         + _packet(0x1234, b"\x00")
     )
@@ -103,6 +103,7 @@ async def test_house_end_to_end(socket_enabled) -> None:
         assert t.get(Code.HEATING_TEMPERATURE_FLOOR) == 23.0
         assert t.mode == "schedule"
         assert t.target_temperature == 22.0
+        assert t.get(Code.SCHEDULER_AWAY) == (None, None)
         assert grid.calls[0][3] == b"dominion-1.0"
         assert grid.pings >= 1
 
