@@ -58,6 +58,10 @@ COUNTERS = (
     Code.MDG_PAIRING_COUNT,
     Code.SYSTEM_TIME_OFFSET,
     Code.SYSTEM_TIME_ISVALID,
+    # The vacation period: pushed on connection, polled in case the app
+    # changes it without the thermostat pushing it
+    Code.SCHEDULER_AWAY,
+    Code.SCHEDULER_AWAY_ISPLANNED,
 )
 PING_AFTER = 15
 STALE_AFTER = 30
@@ -417,6 +421,27 @@ class Thermostat:
         """comfort or economy while following the schedule, else None."""
         return STATE_TO_PERIOD.get(self.control_state)
 
+    def vacation_period(
+        self, now: datetime | None = None
+    ) -> tuple[datetime | None, datetime | None]:
+        """(start, end) of the vacation planned or under way, else (None, None).
+
+        An immediate vacation has a start (filled in by the thermostat) and no
+        end. After a vacation ends or is cancelled the thermostat keeps the
+        past period, still marked planned: a period whose end is past is none,
+        and so is one with no end outside a vacation (it never gets past).
+        """
+        period = self.values.get(Code.SCHEDULER_AWAY)
+        if not self.values.get(Code.SCHEDULER_AWAY_ISPLANNED) or period is None:
+            return None, None
+        start, end = period
+        if end is None:
+            if self.control_state is not ControlState.VACATION:
+                return None, None
+        elif end <= (now or datetime.now(UTC)):
+            return None, None
+        return start, end
+
     @property
     def target_temperature(self) -> float | None:
         code = STATE_SETPOINT.get(self.control_state)
@@ -624,7 +649,7 @@ class Thermostat:
             if known in dominion.IGNORED:
                 continue
             if known not in dominion.CODE_INFO:
-                # Named but not used (or write-only, such as SCHEDULER_AWAY)
+                # Named but not used
                 self._log_once(code, f"{known.name}, not decoded", payload)
                 continue
             kind = dominion.CODE_INFO[known][1]

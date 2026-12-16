@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.devireg import dominion
-from custom_components.devireg.dominion import Code
+from custom_components.devireg import api, dominion
+from custom_components.devireg.api import DeviRegHouse, Room
+from custom_components.devireg.dominion import Code, ControlState
+from custom_components.devireg.sdg import generate_private_key
 
 # Thursday: isoweekday 4
 CHRISTMAS_EVE = datetime(2026, 12, 24, 17, 30, 5, tzinfo=UTC)
@@ -58,3 +60,58 @@ def test_writing_a_period() -> None:
 def test_the_period_is_requested_in_the_scheduler_class() -> None:
     # 29340 = 0x729C
     assert dominion.read_request(Code.SCHEDULER_AWAY) == bytes([1, 7, 0x9C, 0x72, 0])
+
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+
+def _thermostat(period=None, planned=None, state=ControlState.AT_HOME):
+    house = DeviRegHouse(generate_private_key().hex(), [Room("ab" * 32, "Bathroom")])
+    thermostat = house.thermostats["ab" * 32]
+    thermostat.values[Code.SCHEDULER_CONTROL_INFO] = state
+    if period is not None:
+        thermostat.values[Code.SCHEDULER_AWAY] = period
+    if planned is not None:
+        thermostat.values[Code.SCHEDULER_AWAY_ISPLANNED] = planned
+    return thermostat
+
+
+def test_a_planned_vacation() -> None:
+    period = (NOW + timedelta(days=1), NOW + timedelta(days=8))
+    assert _thermostat(period, True).vacation_period(NOW) == period
+
+
+def test_a_vacation_under_way() -> None:
+    period = (NOW - timedelta(days=1), NOW + timedelta(days=8))
+    assert _thermostat(period, True).vacation_period(NOW) == period
+
+
+def test_an_immediate_vacation_has_no_end() -> None:
+    thermostat = _thermostat((NOW, None), True, ControlState.VACATION)
+    assert thermostat.vacation_period(NOW) == (NOW, None)
+
+
+def test_a_period_with_no_end_outside_a_vacation_is_no_vacation() -> None:
+    """An immediate vacation written back after it ends would never get past."""
+    assert _thermostat((NOW, None), True).vacation_period(NOW) == (None, None)
+
+
+def test_a_past_period_left_by_the_thermostat_is_no_vacation() -> None:
+    """After a cancel or the end, the thermostat writes the past period back, planned."""
+    period = (NOW - timedelta(days=8), NOW - timedelta(days=1))
+    assert _thermostat(period, True).vacation_period(NOW) == (None, None)
+
+
+def test_a_period_not_planned_is_no_vacation() -> None:
+    period = (NOW + timedelta(days=1), NOW + timedelta(days=8))
+    assert _thermostat(period, False).vacation_period(NOW) == (None, None)
+
+
+def test_nothing_known_yet() -> None:
+    assert _thermostat().vacation_period(NOW) == (None, None)
+
+
+def test_the_period_is_polled_with_the_counters() -> None:
+    """Pushed on connection; polled in case the app changes it without a push."""
+    assert Code.SCHEDULER_AWAY in api.COUNTERS
+    assert Code.SCHEDULER_AWAY_ISPLANNED in api.COUNTERS
