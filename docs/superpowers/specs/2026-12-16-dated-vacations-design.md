@@ -55,14 +55,16 @@ optional.
 - **Writes**: one message per thermostat: `SCHEDULER_AWAY` = (start, end), then
   `SCHEDULER_AWAY_ISPLANNED = true`; then the read-back of `SCHEDULER_AWAY`,
   `SCHEDULER_AWAY_ISPLANNED` and `SCHEDULER_CONTROL_INFO`.
-- **Effect**: if the start is now, the thermostat enters the vacation at once (preset `away`);
-  otherwise it carries on and switches by itself at the start. At the end it returns by itself to its
+- **Effect**: if the start is now, the thermostat enters the vacation at once (preset `away`; a
+  pause or an override is ended first, as preset `away` does); otherwise it carries on and
+  switches by itself at the start. At the end it returns by itself to its
   base mode (schedule or manual).
 - **A thermostat that is Off is skipped**, not an error: it is already as low as it goes, and a
   whole-house vacation must not fail because one room is turned off (in summer, say). Its attributes
   stay empty, so a dashboard shows it got no period. Presets stay refused while Off, unchanged.
 - **Partial failure**: every reachable thermostat gets the period; then the action raises one
-  `HomeAssistantError` naming the thermostats that could not be reached.
+  `HomeAssistantError` naming the thermostats that did not get it, including those of a house that
+  is not loaded (setup failed or retrying).
 
 ### `devireg.cancel_vacation`
 
@@ -87,7 +89,8 @@ optional.
 - Each climate entity gets two attributes, `vacation_start` and `vacation_end` (datetimes in ISO
   format, or `None`). They are filled only when `ISPLANNED` is true **and** the period is not over:
   - planned vacation: both dates;
-  - immediate vacation: only `vacation_start` (the date the thermostat filled in);
+  - immediate vacation: only `vacation_start` (the date the thermostat filled in), and only while
+    the thermostat is in vacation: a period with no end never gets past;
   - a period whose end is past (what the thermostat writes back after a cancel or after a vacation
     ends): both `None`, so a dashboard never shows a ghost vacation.
 
@@ -97,8 +100,9 @@ On one stable thermostat (Entrée), with the 0.1.9.0 pre-release and debug logs 
 release. They go into `ESSAI.md` as a new section.
 
 1. **Time zone**: a vacation set from HA to start in 5 minutes starts at the right local time on the
-   thermostat; a period planned in the app reads back with the expected local times. If the dates
-   are not UTC, fix the conversion before the final release.
+   thermostat; a period planned in the app reads back with the expected local times; the start the
+   thermostat fills in for preset `away` shows the time the vacation began. If the dates are not
+   UTC, fix the conversion before the final release.
 2. **Reading**: the thermostat answers a read of `SCHEDULER_AWAY`, and pushes it when the app changes
    the period.
 3. **End**: a 10-minute vacation ends by itself and the thermostat returns to its base mode

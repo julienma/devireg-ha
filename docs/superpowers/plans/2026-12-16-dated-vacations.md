@@ -267,15 +267,17 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 Append to `tests/test_vacation_period.py` (add the imports at the top, merged with the existing
 ones: `from datetime import UTC, datetime, timedelta`; `from custom_components.devireg import api`;
 `from custom_components.devireg.api import DeviRegHouse, Room`;
+`from custom_components.devireg.dominion import Code, ControlState`;
 `from custom_components.devireg.sdg import generate_private_key`):
 
 ```python
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
 
-def _thermostat(period=None, planned=None):
+def _thermostat(period=None, planned=None, state=ControlState.AT_HOME):
     house = DeviRegHouse(generate_private_key().hex(), [Room("ab" * 32, "Bathroom")])
     thermostat = house.thermostats["ab" * 32]
+    thermostat.values[Code.SCHEDULER_CONTROL_INFO] = state
     if period is not None:
         thermostat.values[Code.SCHEDULER_AWAY] = period
     if planned is not None:
@@ -294,7 +296,13 @@ def test_a_vacation_under_way() -> None:
 
 
 def test_an_immediate_vacation_has_no_end() -> None:
-    assert _thermostat((NOW, None), True).vacation_period(NOW) == (NOW, None)
+    thermostat = _thermostat((NOW, None), True, ControlState.VACATION)
+    assert thermostat.vacation_period(NOW) == (NOW, None)
+
+
+def test_a_period_with_no_end_outside_a_vacation_is_no_vacation() -> None:
+    """An immediate vacation written back after it ends would never get past."""
+    assert _thermostat((NOW, None), True).vacation_period(NOW) == (None, None)
 
 
 def test_a_past_period_left_by_the_thermostat_is_no_vacation() -> None:
@@ -344,13 +352,17 @@ In `Thermostat`, after the `schedule_period` property add:
 
         An immediate vacation has a start (filled in by the thermostat) and no
         end. After a vacation ends or is cancelled the thermostat keeps the
-        past period, still marked planned: a period whose end is past is none.
+        past period, still marked planned: a period whose end is past is none,
+        and so is one with no end outside a vacation (it never gets past).
         """
         period = self.values.get(Code.SCHEDULER_AWAY)
         if not self.values.get(Code.SCHEDULER_AWAY_ISPLANNED) or period is None:
             return None, None
         start, end = period
-        if end is not None and end <= (now or datetime.now(UTC)):
+        if end is None:
+            if self.control_state is not ControlState.VACATION:
+                return None, None
+        elif end <= (now or datetime.now(UTC)):
             return None, None
         return start, end
 ```
@@ -384,7 +396,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] **Step 1: Write the failing tests**
 
 Append to `tests/test_vacation_period.py` (imports to merge at the top: `import asyncio`;
-`from custom_components.devireg.dominion import ControlState`;
+`from custom_components.devireg.dominion import ControlMode`;
 `from .test_readback import thermostat_in`; `from .test_protocol import _packet`):
 
 ```python
@@ -422,6 +434,25 @@ async def test_a_vacation_starting_now_waits_for_the_vacation_state(
         await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.VACATION])))
         async with asyncio.timeout(1):
             assert await change is True
+
+
+async def test_a_vacation_starting_now_ends_a_pause_first(socket_enabled, monkeypatch) -> None:
+    """Like preset away: the pause, and an override waiting under it, end first."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
+    start, end = _soon(), _soon(days=8)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        leave = dominion.write_byte(
+            Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF
+        ) + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
+        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+
+
+async def test_a_future_vacation_leaves_a_pause_alone(socket_enabled) -> None:
+    start, end = _soon(days=1), _soon(days=8)
+    async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
+        await thermostat.set_vacation(start, end)
+        assert await fake.message_starting_with(dominion.write_away(start, end))
 
 
 async def test_an_off_thermostat_gets_no_vacation(socket_enabled) -> None:
@@ -528,6 +559,10 @@ with a call, and move that code into a new method. The result:
         One that is Off is left alone (False): it is already as low as it
         goes. Waits for the vacation state when the vacation starts now.
         """
+        # Values outlive the connection: an Off seen before an outage must not
+        # hide a thermostat that did not get the vacation
+        if not self.connected:
+            raise DeviRegError(f"{self.name} is not connected")
         state = self.control_state
         if state is None or state not in STATE_TO_MODE:
             raise DeviRegError(f"{self.name} cannot plan a vacation right now")
@@ -537,6 +572,12 @@ with a call, and move that code into a new method. The result:
             Code.SCHEDULER_AWAY_ISPLANNED, True
         )
         if start <= datetime.now(UTC):
+            # Like preset away (mode_commands): end a pause or an override
+            # first, and an override waiting under a pause on the schedule
+            if state is ControlState.PAUSE and self.base_mode == MODE_SCHEDULE:
+                out = _leave(state) + _leave(ControlState.AT_HOME_OVERRIDE) + out
+            elif state in (ControlState.PAUSE, ControlState.AT_HOME_OVERRIDE):
+                out = _leave(state) + out
             await self._send_and_confirm(out, VACATION_READ_BACK, MODE_VACATION, state)
         else:
             await self._send(out, VACATION_READ_BACK)
@@ -675,8 +716,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - [ ] **Step 1: Write the failing tests**
 
 Append to `tests/test_vacation_actions.py` (imports to merge at the top: `import asyncio`;
+`from homeassistant.config_entries import ConfigEntryState`;
+`from pytest_homeassistant_custom_component.common import MockConfigEntry`;
 `from homeassistant.exceptions import HomeAssistantError, ServiceValidationError`;
 `from homeassistant.helpers import device_registry as dr`; `import pytest`;
+`from custom_components.devireg import api, dominion`;
 `from custom_components.devireg.const import DOMAIN`; `from .test_climate import _writes`):
 
 ```python
@@ -708,6 +752,22 @@ async def test_a_thermostat_not_reached_is_named_and_the_others_get_it(
             await _call(hass, "set_vacation", {"start": start, "end": end})
         assert error.value.translation_key == "vacation_not_sent"
         assert error.value.translation_placeholders == {"names": "Room 0"}
+        assert await fake.message_starting_with(_planned(start, end))
+
+
+async def test_a_house_not_loaded_is_named_too(hass: HomeAssistant, socket_enabled) -> None:
+    """A house whose setup is retrying must not make the action succeed silently."""
+    start, end = _soon(days=1), _soon(days=8)
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        # Added once the integration is set up, so that nothing sets it up
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={"rooms": [{"peer_id": "cd" * 32, "name": "Garage"}]},
+            state=ConfigEntryState.SETUP_RETRY,
+        ).add_to_hass(hass)
+        with pytest.raises(HomeAssistantError) as error:
+            await _call(hass, "set_vacation", {"start": start, "end": end})
+        assert error.value.translation_placeholders == {"names": "Garage"}
         assert await fake.message_starting_with(_planned(start, end))
 
 
@@ -757,14 +817,19 @@ async def test_an_end_before_the_start_is_refused(hass: HomeAssistant, socket_en
         assert error.value.translation_key == "vacation_end_before_start"
 
 
-async def test_a_start_in_the_past_becomes_now(hass: HomeAssistant, socket_enabled) -> None:
+async def test_a_start_in_the_past_becomes_now(
+    hass: HomeAssistant, socket_enabled, monkeypatch
+) -> None:
+    # Starting now waits for the vacation state, which the fake never sends
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
     end = _soon(days=8)
     async with house_with(hass, ControlState.AT_HOME) as fake:
+        before = dt_util.utcnow()
         await _call(hass, "set_vacation", {"start": _soon(days=-2), "end": end})
         message = await fake.message_starting_with(dominion.write(Code.SCHEDULER_AWAY, b"")[:4])
         # Prefix byte, class, code (2), length: then the 14-byte period
         start, written_end = dominion.decode_value(dominion.INTERVAL, message[5:19])
-        assert abs((start - dt_util.utcnow()).total_seconds()) < 5
+        assert abs((start - before).total_seconds()) < 2
         assert written_end == end
 
 
@@ -815,6 +880,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import inspect
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -832,7 +898,7 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .api import DeviRegError, Thermostat
-from .const import DOMAIN
+from .const import CONF_NAME, CONF_PEER_ID, CONF_ROOMS, DOMAIN
 
 SERVICE_SET_VACATION = "set_vacation"
 SERVICE_CANCEL_VACATION = "cancel_vacation"
@@ -880,50 +946,60 @@ async def _set_vacation(call: ServiceCall) -> None:
     start = max(start, now)
     if end <= start:
         raise _refused("vacation_end_before_start")
-    await _run(await _targets(call), lambda thermostat: thermostat.set_vacation(start, end))
+    await _run(*await _targets(call), lambda thermostat: thermostat.set_vacation(start, end))
 
 
 async def _cancel_vacation(call: ServiceCall) -> None:
-    await _run(await _targets(call), lambda thermostat: thermostat.cancel_vacation())
+    await _run(*await _targets(call), lambda thermostat: thermostat.cancel_vacation())
 
 
-async def _targets(call: ServiceCall) -> list[Thermostat]:
-    """The DEVIreg thermostats in the call's target; all of them without one."""
+async def _targets(call: ServiceCall) -> tuple[list[Thermostat], list[str]]:
+    """The DEVIreg thermostats in the call's target (all of them without one).
+
+    Also the names of those targeted whose house is not loaded (setup failed
+    or retrying): they cannot get the request, and must not be skipped
+    silently. Houses the user disabled are left out.
+    """
     hass = call.hass
     registry = er.async_get(hass)
-    found: list[tuple[str | None, Thermostat]] = []
+    found: list[tuple[str | None, Thermostat | str]] = []
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.state is not ConfigEntryState.LOADED:
+        if entry.disabled_by is not None:
             continue
-        for peer_id, thermostat in entry.runtime_data.house.thermostats.items():
+        house = entry.runtime_data.house if entry.state is ConfigEntryState.LOADED else None
+        for room in entry.data[CONF_ROOMS]:
+            peer_id = room[CONF_PEER_ID]
             entity_id = registry.async_get_entity_id("climate", DOMAIN, f"{peer_id}_climate")
-            found.append((entity_id, thermostat))
-    if not any(call.data.get(key) for key in TARGET_FIELDS) or (
-        call.data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL
+            found.append((entity_id, house.thermostats[peer_id] if house else room[CONF_NAME]))
+    if any(call.data.get(key) for key in TARGET_FIELDS) and (
+        call.data.get(ATTR_ENTITY_ID) != ENTITY_MATCH_ALL
     ):
-        return [thermostat for _entity_id, thermostat in found]
-    selected = await _referenced_entity_ids(call)
-    thermostats = [thermostat for entity_id, thermostat in found if entity_id in selected]
-    if not thermostats:
+        selected = await _referenced_entity_ids(call)
+        found = [(entity_id, target) for entity_id, target in found if entity_id in selected]
+    if not found:
         raise _refused("no_thermostat_targeted")
-    return thermostats
+    return (
+        [target for _entity_id, target in found if isinstance(target, Thermostat)],
+        [target for _entity_id, target in found if isinstance(target, str)],
+    )
 
 
 async def _referenced_entity_ids(call: ServiceCall) -> set[str]:
     """Entities named in the target, directly or through devices, areas, floors, labels."""
-    try:
-        return await service.async_extract_entity_ids(call)
-    except TypeError:
-        # Older Home Assistant releases also took hass first
+    if "hass" in inspect.signature(service.async_extract_entity_ids).parameters:
+        # Older Home Assistant releases took hass first
         return await service.async_extract_entity_ids(call.hass, call)
+    return await service.async_extract_entity_ids(call)
 
 
 async def _run(
-    thermostats: list[Thermostat], action: Callable[[Thermostat], Awaitable[object]]
+    thermostats: list[Thermostat],
+    not_loaded: list[str],
+    action: Callable[[Thermostat], Awaitable[object]],
 ) -> None:
-    """Act on every thermostat; then name the ones that could not be reached."""
+    """Act on every thermostat; then name the ones that did not get the request."""
     results = await asyncio.gather(*(action(t) for t in thermostats), return_exceptions=True)
-    failed = []
+    failed = list(not_loaded)
     for thermostat, result in zip(thermostats, results, strict=True):
         if isinstance(result, DeviRegError):
             failed.append(thermostat.name)
@@ -1013,7 +1089,7 @@ In `translations/en.json`, add to `"exceptions"`:
       "message": "The target has no DEVIreg thermostat."
     },
     "vacation_not_sent": {
-      "message": "These thermostats could not be reached: {names}. The others got the request."
+      "message": "These thermostats did not get the request: {names}. The others did."
     }
 ```
 
@@ -1055,7 +1131,7 @@ In `translations/fr.json`, the same keys:
       "message": "La cible ne contient aucun thermostat DEVIreg."
     },
     "vacation_not_sent": {
-      "message": "Ces thermostats n'ont pas pu être joints : {names}. Les autres ont reçu la demande."
+      "message": "Ces thermostats n'ont pas reçu la demande : {names}. Les autres l'ont reçue."
     }
 ```
 
@@ -1211,7 +1287,9 @@ Sur Entrée, logs de debug activés pendant l'essai (`logger: logs: custom_compo
 1. [ ] **Fuseau** : Outils de développement > Actions, `devireg.set_vacation` ciblé sur Entrée,
    départ dans 5 min, fin dans 15 min. Le thermostat passe en vacances à l'heure locale prévue
    (écran, app, preset `away` dans HA). Puis planifier une période dans l'app : les attributs
-   `vacation_start` / `vacation_end` de HA montrent les mêmes heures locales.
+   `vacation_start` / `vacation_end` de HA montrent les mêmes heures locales. Enfin le preset
+   `away` (vacances immédiates) : `vacation_start` montre-t-il l'heure du passage en vacances (le
+   départ inscrit par le thermostat « ne collait pas » avec l'UTC) ?
 2. [ ] **Lecture** : la période planifiée dans l'app apparaît dans HA sans recharger l'intégration
    (poussée, ou au plus tard 5 min après, à la relecture des compteurs).
 3. [ ] **Fin** : à la fin de l'essai 1, le thermostat revient seul en Auto ; les attributs se vident.
