@@ -16,17 +16,13 @@ from custom_components.devireg.sdg import generate_private_key
 from .test_protocol import _packet
 from .test_readback import thermostat_in
 
-# Thursday: isoweekday 4
-CHRISTMAS_EVE = datetime(2026, 12, 24, 17, 30, 5, tzinfo=UTC)
+# The thermostat's local time, so no zone. Thursday: isoweekday 4
+CHRISTMAS_EVE = datetime(2026, 12, 24, 17, 30, 5)
+PARIS = ZoneInfo("Europe/Paris")
 
 
-def test_a_date_is_a_valid_flag_then_the_utc_clock_format() -> None:
+def test_a_date_is_a_valid_flag_then_the_clock_format() -> None:
     assert dominion.encode_date(CHRISTMAS_EVE) == bytes([1, 5, 30, 17, 4 << 5 | 24, 12, 26])
-
-
-def test_a_local_date_is_written_in_utc() -> None:
-    paris = datetime(2026, 12, 24, 18, 30, 5, tzinfo=ZoneInfo("Europe/Paris"))
-    assert dominion.encode_date(paris) == dominion.encode_date(CHRISTMAS_EVE)
 
 
 def test_no_date_is_seven_zero_bytes() -> None:
@@ -34,7 +30,7 @@ def test_no_date_is_seven_zero_bytes() -> None:
 
 
 def test_a_period_round_trips() -> None:
-    end = datetime(2027, 1, 3, 4, 0, tzinfo=UTC)
+    end = datetime(2027, 1, 3, 4, 0)
     raw = dominion.encode_period(CHRISTMAS_EVE, end)
     assert dominion.decode_value(dominion.INTERVAL, raw) == (CHRISTMAS_EVE, end)
 
@@ -51,9 +47,10 @@ def test_an_empty_period() -> None:
     )
 
 
-def test_a_date_without_a_time_zone_is_rejected() -> None:
-    with pytest.raises(ValueError, match="time zone"):
-        dominion.encode_date(datetime(2026, 12, 24, 17, 30))
+def test_a_date_with_a_time_zone_is_rejected() -> None:
+    """Written as is, it would be read in the thermostat's zone."""
+    with pytest.raises(ValueError, match="local time"):
+        dominion.encode_date(datetime(2026, 12, 24, 17, 30, tzinfo=UTC))
 
 
 def test_a_short_period_is_rejected() -> None:
@@ -74,12 +71,13 @@ def test_a_period_without_its_length_byte_is_rejected_rather_than_misread() -> N
         dominion.decode_value(dominion.INTERVAL, raw)
 
 
-def test_a_period_planned_in_the_app_reads_back_in_utc() -> None:
-    # Pushed by Entrée on 2026-12-17 after planning 12:00-20:00 Paris time in the app
+def test_a_period_planned_in_the_app_reads_back_as_written() -> None:
+    # Pushed by Entrée on 2026-12-17 after planning 12:00-20:00 Paris time in
+    # the app, which writes UTC: the thermostat then ran it 11:00-19:00 Paris
     raw = bytes.fromhex("0e0100000b910c1a01000013910c1a")
     assert dominion.decode_value(dominion.INTERVAL, raw) == (
-        datetime(2026, 12, 17, 11, 0, tzinfo=UTC),
-        datetime(2026, 12, 17, 19, 0, tzinfo=UTC),
+        datetime(2026, 12, 17, 11, 0),
+        datetime(2026, 12, 17, 19, 0),
     )
 
 
@@ -87,14 +85,11 @@ def test_the_start_of_an_immediate_vacation_is_a_day_at_midnight() -> None:
     # Pushed after an immediate vacation from the app: the date it started, at
     # 00:00 UTC, and no end
     raw = bytes.fromhex("0e01000000910c1a00000000e00000")
-    assert dominion.decode_value(dominion.INTERVAL, raw) == (
-        datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
-        None,
-    )
+    assert dominion.decode_value(dominion.INTERVAL, raw) == (datetime(2026, 12, 17, 0, 0), None)
 
 
 def test_writing_a_period() -> None:
-    end = datetime(2027, 1, 3, 4, 0, tzinfo=UTC)
+    end = datetime(2027, 1, 3, 4, 0)
     assert dominion.write_away(CHRISTMAS_EVE, end) == dominion.write(
         Code.SCHEDULER_AWAY,
         bytes([14]) + dominion.encode_date(CHRISTMAS_EVE) + dominion.encode_date(end),
@@ -109,12 +104,22 @@ def test_the_period_is_requested_in_the_scheduler_class() -> None:
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
 
-def _thermostat(period=None, planned=None, state=ControlState.AT_HOME):
-    house = DeviRegHouse(generate_private_key().hex(), [Room("ab" * 32, "Bathroom")])
+def _away(start: datetime, end: datetime) -> bytes:
+    """The period a house in UTC writes."""
+    return dominion.write_away(start.replace(tzinfo=None), end.replace(tzinfo=None))
+
+
+def _thermostat(period=None, planned=None, state=ControlState.AT_HOME, time_zone=UTC):
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room("ab" * 32, "Bathroom")], time_zone=lambda: time_zone
+    )
     thermostat = house.thermostats["ab" * 32]
     thermostat.values[Code.SCHEDULER_CONTROL_INFO] = state
     if period is not None:
-        thermostat.values[Code.SCHEDULER_AWAY] = period
+        # Kept as the thermostat sends it: its local time
+        thermostat.values[Code.SCHEDULER_AWAY] = tuple(
+            date.astimezone(time_zone).replace(tzinfo=None) if date else None for date in period
+        )
     if planned is not None:
         thermostat.values[Code.SCHEDULER_AWAY_ISPLANNED] = planned
     return thermostat
@@ -166,6 +171,19 @@ def test_nothing_known_yet() -> None:
     assert _thermostat().vacation_period(NOW) == (None, None)
 
 
+def test_a_period_is_read_in_the_house_s_zone() -> None:
+    period = (NOW + timedelta(days=1), NOW + timedelta(days=8))
+    start, end = _thermostat(period, True, time_zone=PARIS).vacation_period(NOW)
+    assert (start, end) == period
+    assert start.tzinfo is PARIS
+
+
+def test_the_house_writes_its_local_time() -> None:
+    house = DeviRegHouse(generate_private_key().hex(), [], time_zone=lambda: PARIS)
+    # 17:00 UTC is 18:00 in Paris in winter
+    assert house.to_local(datetime(2026, 12, 24, 17, 0, tzinfo=UTC)) == datetime(2026, 12, 24, 18, 0)
+
+
 def test_the_period_is_polled_with_the_counters() -> None:
     """Pushed on connection; polled in case the app changes it without a push."""
     assert Code.SCHEDULER_AWAY in api.COUNTERS
@@ -192,7 +210,7 @@ async def test_a_planned_vacation_writes_the_period_then_planned(socket_enabled)
     start, end = _soon(days=1), _soon(days=8)
     async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
         assert await thermostat.set_vacation(start, end) is True
-        out = dominion.write_away(start, end) + dominion.write_bool(
+        out = _away(start, end) + dominion.write_bool(
             Code.SCHEDULER_AWAY_ISPLANNED, True
         )
         assert await fake.message_starting_with(out) == out + VACATION_READ_BACK_REQUESTS
@@ -205,7 +223,7 @@ async def test_a_vacation_starting_now_waits_for_the_vacation_state(
     start, end = _soon(), _soon(days=8)
     async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
         change = asyncio.create_task(thermostat.set_vacation(start, end))
-        await fake.message_starting_with(dominion.write_away(start, end))
+        await fake.message_starting_with(_away(start, end))
         await asyncio.sleep(0.1)
         assert not change.done()
         await fake.push(_packet(Code.SCHEDULER_CONTROL_INFO, bytes([ControlState.VACATION])))
@@ -222,14 +240,14 @@ async def test_a_vacation_starting_now_ends_a_pause_first(socket_enabled, monkey
         leave = dominion.write_byte(
             Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF
         ) + dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
-        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+        assert await fake.message_starting_with(leave + _away(start, end))
 
 
 async def test_a_future_vacation_leaves_a_pause_alone(socket_enabled) -> None:
     start, end = _soon(days=1), _soon(days=8)
     async with thermostat_in(ControlState.PAUSE) as (thermostat, fake):
         await thermostat.set_vacation(start, end)
-        assert await fake.message_starting_with(dominion.write_away(start, end))
+        assert await fake.message_starting_with(_away(start, end))
 
 
 async def test_an_off_thermostat_gets_no_vacation(socket_enabled) -> None:
@@ -269,7 +287,7 @@ async def test_a_vacation_starting_now_ends_an_override_first(socket_enabled, mo
     async with thermostat_in(ControlState.AT_HOME_OVERRIDE) as (thermostat, fake):
         await thermostat.set_vacation(start, end)
         leave = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.TEMPORARY_HOME_OFF)
-        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+        assert await fake.message_starting_with(leave + _away(start, end))
 
 
 async def test_a_vacation_starting_now_ends_a_pause_on_a_manual_base(
@@ -282,7 +300,7 @@ async def test_a_vacation_starting_now_ends_a_pause_on_a_manual_base(
     async with thermostat_in(ControlState.PAUSE, manual) as (thermostat, fake):
         await thermostat.set_vacation(start, end)
         leave = dominion.write_byte(Code.SCHEDULER_CONTROL_MODE, ControlMode.FROST_PROTECTION_OFF)
-        assert await fake.message_starting_with(leave + dominion.write_away(start, end))
+        assert await fake.message_starting_with(leave + _away(start, end))
 
 
 async def test_a_thermostat_that_is_not_connected_gets_no_vacation() -> None:

@@ -1,7 +1,8 @@
 # Dated vacations
 
-Date: 2026-12-16. Status: implemented; 0.1.9.0 pre-release wrote the period without its length byte, fixed in
-0.1.9.1 (pre-release); hardware checks under way (see "Hardware results"). Final release after them.
+Date: 2026-12-16. Status: implemented; 0.1.9.0 pre-release wrote the period without its length byte (fixed in
+0.1.9.1), and 0.1.9.1 wrote UTC where the thermostat reads local time (fixed in 0.1.9.2,
+pre-release); hardware checks under way (see "Hardware results"). Final release after them.
 
 ## Goal
 
@@ -133,6 +134,22 @@ release. They go into `ESSAI.md` as a new section.
   11:00–19:00 UTC: the app writes UTC. The start the thermostat fills in for an immediate vacation
   is the day at 00:00 UTC.
 - Check 2 (in part): the thermostat pushes the period when the app changes it.
+
+2026-12-17, the seven thermostats, 0.1.9.1:
+
+- **The dates are the thermostat's local time, not UTC.** Planned 10:00–11:00 in the app (written
+  09:00–10:00): every thermostat went into vacation at once at 09:09 (already past 09:00 local).
+  Then planned 11:00–12:00 (written 10:00–11:00): every thermostat started at 10:00:02–10:00:07 and
+  returned to its schedule at 11:00:02–11:00:07, so the whole period runs an hour early in winter.
+  The app has the bug. 0.1.9.2 writes and reads the dates in Home Assistant's time zone, which is
+  assumed to be the thermostats' (they keep a UTC offset, `SYSTEM_TIME_OFFSET`, presumably following
+  daylight saving time).
+- Check 3: the vacation starts and ends by itself, to the second, and the thermostat returns to its
+  schedule; the attributes empty afterwards. Three thermostats power-cycled twice during the morning
+  (09:17, 09:28) kept the period and its times.
+- Couloir came back from the vacation in an override (state 8) instead of its schedule, unlike the
+  six others; it had been power-cycled and reached directly by the local control work that morning.
+  To watch: whether a vacation ending on a thermostat restarted during it can leave an override.
 
 ## Tests
 

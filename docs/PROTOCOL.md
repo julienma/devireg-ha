@@ -226,7 +226,7 @@ read:      01 ‖ class ‖ code ‖ 00
 | version | 16 bits: major = high byte, minor = low byte; firmware shown as `major.minor.build` with `GLOBAL_SOFTWAREBUILDREVISION` |
 | string, byte[] | length (1) ‖ data, in a **fixed-size field** padded with zeros; a never-set string may be all zeros |
 | datetime | 6 bytes, **UTC**: second, minute, hour (& 63), day \| (weekday << 5, Monday = 1 … Sunday = 7), month, year − 2000 |
-| interval | an array of 15 bytes: length `0E` ‖ valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6), as the binding's table says (15 bytes). Thermostats send the length byte and store what is written as is: a write without it reads back shifted by one byte (0.1.9.0 did that). The valid flag is 1; a date with flag 0 is ignored |
+| interval | an array of 15 bytes: length `0E` ‖ valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6), as the binding's table says (15 bytes). Thermostats send the length byte and store what is written as is: a write without it reads back shifted by one byte (0.1.9.0 did that). The valid flag is 1; a date with flag 0 is ignored. Vacation dates are the thermostat's local time, not UTC |
 | wizard info | array: length `06` ‖ sensor type ‖ regulation type ‖ floor type ‖ room type ‖ output power / 25 W (255 = external relay) ‖ unknown (always 1) |
 
 Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-01 23:34:16 UTC.
@@ -282,11 +282,15 @@ What the app does **[obs]** (debug logs, December 2026):
   thermostat then fills in a start itself, with no end. After the vacation is cancelled, the thermostat
   writes the past period back with `ISPLANNED = true`; the app does not show it.
 - **Planned vacation**: the period (start, end) then `ISPLANNED = true`. The hours the app writes are
-  UTC; the start the thermostat fills in itself for an immediate vacation did not match UTC
-  (unexplained).
-- **Dated vacations from this fork** (0.1.9.0): the same writes as the app's planned vacation, dates
-  in UTC. Time zone and end-of-vacation behaviour to be confirmed on hardware (see "Hardware checks" in
-  `docs/superpowers/specs/2026-12-16-dated-vacations-design.md`).
+  UTC, but **the thermostat reads them as its local time** [obs, 2026-12-17]: planned 11:00–12:00 in
+  Paris, written 10:00–11:00, the seven thermostats went into vacation at 10:00:02–10:00:07 and back
+  to their schedule at 11:00:02–11:00:07. Vacations planned in the app run early by the UTC offset
+  (1 h in winter in France, 2 h in summer). The start the thermostat fills in itself for an immediate
+  vacation is the day, at 00:00.
+- **Dated vacations from this fork**: the same writes as the app's planned vacation, dates in Home
+  Assistant's local time (0.1.9.2), so the thermostat acts at the time asked; the app then shows them
+  late by the UTC offset. Remaining hardware checks: "Hardware checks" in
+  `docs/superpowers/specs/2026-12-16-dated-vacations-design.md`.
 - **Override** ("Chez vous ? Débuter la période de chauffage maintenant"): command 6 first, then
   `SETPOINT_TEMPORARY` = the comfort setpoint, in one message.
 - **Scope**: the app sends overrides, pause and vacation to every thermostat of the house, whatever
@@ -489,7 +493,7 @@ once at debug).
 | DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal), written |  |
 | DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written | the override (state 8) setpoint; the app writes the comfort setpoint into it, after command 6 |
 | DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation |
-| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | pushed when the app changes it; the app writes UTC (12:00–20:00 in Paris read back as 11:00–19:00 UTC, 2026-12-17); the thermostat fills in the start of an immediate vacation as the day at 00:00 UTC, and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0; 0.1.9.1 adds the length byte) |
+| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | pushed when the app changes it; dates in the thermostat's local time, but the app writes UTC (12:00–20:00 in Paris written 11:00–19:00, and run then); the thermostat fills in the start of an immediate vacation as the day at 00:00, and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0; 0.1.9.1 adds the length byte; 0.1.9.2 writes local time) |
 | DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
 | DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |
 | DOMINION_LOGS | 29376 | LOG_RESET |  |  |  |

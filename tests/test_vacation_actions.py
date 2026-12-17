@@ -25,8 +25,15 @@ def _soon(**delta) -> datetime:
     return dt_util.utcnow().replace(microsecond=0) + timedelta(**delta)
 
 
+def _local(value: datetime | None) -> datetime | None:
+    """A date as the thermostats keep it: Home Assistant's local time, no zone."""
+    return dt_util.as_local(value).replace(tzinfo=None) if value is not None else None
+
+
 def _period(start: datetime | None, end: datetime | None, planned: bool = True) -> bytes:
-    return _packet(Code.SCHEDULER_AWAY, dominion.encode_period(start, end)) + _packet(Code.SCHEDULER_AWAY_ISPLANNED, b"\x01" if planned else b"\x00")
+    return _packet(
+        Code.SCHEDULER_AWAY, dominion.encode_period(_local(start), _local(end))
+    ) + _packet(Code.SCHEDULER_AWAY_ISPLANNED, b"\x01" if planned else b"\x00")
 
 
 async def test_a_planned_vacation_is_shown(hass: HomeAssistant, socket_enabled) -> None:
@@ -45,7 +52,7 @@ async def test_a_past_period_is_not_shown(hass: HomeAssistant, socket_enabled) -
 
 
 def _planned(start: datetime, end: datetime) -> bytes:
-    return dominion.write_away(start, end) + dominion.write_bool(
+    return dominion.write_away(_local(start), _local(end)) + dominion.write_bool(
         Code.SCHEDULER_AWAY_ISPLANNED, True
     )
 
@@ -155,8 +162,21 @@ async def test_a_start_in_the_past_becomes_now(
         message = await fake.message_starting_with(dominion.write(Code.SCHEDULER_AWAY, b"")[:4])
         # Prefix byte, class, code (2), length: then the period (length byte, 14 bytes)
         start, written_end = dominion.decode_value(dominion.INTERVAL, message[5:20])
-        assert abs((start - before).total_seconds()) < 2
-        assert written_end == end
+        assert abs((start - _local(before)).total_seconds()) < 2
+        assert written_end == _local(end)
+
+
+async def test_a_vacation_is_written_in_the_house_s_local_time(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    """The thermostat reads the dates in its local time (the app's UTC runs early)."""
+    assert hass.config.time_zone != "UTC"
+    end = (dt_util.now() + timedelta(days=8)).replace(hour=18, minute=0, second=0, microsecond=0)
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        await _call(hass, "set_vacation", {"start": _soon(days=1), "end": end})
+        message = await fake.message_starting_with(dominion.write(Code.SCHEDULER_AWAY, b"")[:4])
+        _, written_end = dominion.decode_value(dominion.INTERVAL, message[5:20])
+        assert (written_end.hour, written_end.minute) == (18, 0)
 
 
 async def test_a_date_without_time_zone_is_read_in_home_assistant_s(

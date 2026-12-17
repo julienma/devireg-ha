@@ -8,6 +8,7 @@ from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .api import CannotConnect, DeviRegHouse, Room
 from .const import CONF_NAME, CONF_PEER_ID, CONF_PRIVATE_KEY, CONF_ROOMS, DOMAIN
@@ -37,7 +38,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> bool:
     """Set up a DEVIreg Smart house from a config entry."""
     rooms = [Room(room[CONF_PEER_ID], room[CONF_NAME]) for room in entry.data[CONF_ROOMS]]
-    house = DeviRegHouse(entry.data[CONF_PRIVATE_KEY], rooms)
+    # Vacation dates are the thermostats' local time: the house's zone
+    house = DeviRegHouse(
+        entry.data[CONF_PRIVATE_KEY], rooms, time_zone=dt_util.get_default_time_zone
+    )
     coordinator = DeviRegCoordinator(hass, entry, house)
     try:
         await coordinator.async_start()

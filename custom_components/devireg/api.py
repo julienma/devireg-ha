@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 import logging
 import random
 import time
@@ -442,7 +442,7 @@ class Thermostat:
         period = self.values.get(Code.SCHEDULER_AWAY)
         if not self.values.get(Code.SCHEDULER_AWAY_ISPLANNED) or period is None:
             return None, None
-        start, end = period
+        start, end = (self._house.from_local(date) for date in period)
         now = now or datetime.now(UTC)
         if start is not None and start <= now and self.control_state is not ControlState.VACATION:
             return None, None
@@ -847,9 +847,9 @@ class Thermostat:
             # Logged: otherwise a whole-house vacation that skipped a room leaves no trace
             _LOGGER.info("%s is off: no vacation planned", self.name)
             return False
-        out = dominion.write_away(start, end) + dominion.write_bool(
-            Code.SCHEDULER_AWAY_ISPLANNED, True
-        )
+        out = dominion.write_away(
+            self._house.to_local(start), self._house.to_local(end)
+        ) + dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, True)
         # Decided on Home Assistant's clock: a thermostat whose clock is behind
         # starts the vacation when its own clock reaches the start (the wait
         # then only logs at debug)
@@ -885,15 +885,26 @@ class DeviRegHouse:
         private_key: str,
         rooms: list[Room],
         servers: list[tuple[str, int]] | None = None,
+        time_zone: Callable[[], tzinfo] = lambda: UTC,
     ) -> None:
         self._private_key = bytes.fromhex(private_key)
         self._servers = servers
+        # The thermostats' zone (the house's), asked on each use: it can change
+        self._time_zone = time_zone
         self._grid: Grid | None = None
         # The grid connection attempt in progress, shared by every caller
         self._connecting: asyncio.Task[Grid] | None = None
         self._grid_connections = 0
         self._listeners: list[Callable[[Thermostat], None]] = []
         self.thermostats = {room.peer_id: Thermostat(self, room) for room in rooms}
+
+    def to_local(self, value: datetime) -> datetime:
+        """A vacation date as the thermostats keep it: local time, no zone."""
+        return value.astimezone(self._time_zone()).replace(tzinfo=None)
+
+    def from_local(self, value: datetime | None) -> datetime | None:
+        """A vacation date read from a thermostat, back with the house's zone."""
+        return value.replace(tzinfo=self._time_zone()) if value is not None else None
 
     async def start(self) -> None:
         """Connect to the grid, then start every thermostat connection."""

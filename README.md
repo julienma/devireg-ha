@@ -137,6 +137,12 @@ under way (an immediate vacation, preset *Vacation*, has no end), and are empty 
 that has already started only shows while the thermostat is in vacation: the period the thermostat
 writes back after a cancel or an end is not shown.
 
+The thermostats read vacation dates as their local time, so the integration writes them in Home
+Assistant's time zone, and they start and end at the time you asked. The DEVIsmart app writes UTC
+instead: a vacation planned in the app runs early by the UTC offset (an hour in winter in France),
+and the attributes show the times it really runs. A vacation planned from Home Assistant shows late
+by the same offset in the app.
+
 A floor takes hours to warm up: end the vacation before you arrive. For example, in an automation
 with an `input_datetime.arrival` (it needs both date and time) and an
 `input_number.heating_lead_hours`. The condition skips a trip shorter than the lead time, which the

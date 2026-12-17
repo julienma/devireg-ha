@@ -140,8 +140,11 @@ COUNT = "count"
 # Seconds, minutes, hours, day | weekday << 5, month, year - 2000, in UTC
 DATETIME = "datetime"
 # Vacation period (SCHEDULER_AWAY): an array, its length (14) then start and
-# end, each a valid flag (0: no date) and a DATETIME. Sent and stored with the
-# length byte: a write without it is stored shifted by one byte
+# end, each a valid flag (0: no date) and a date in the DATETIME layout. Sent
+# and stored with the length byte: a write without it is stored shifted by one
+# byte. The dates are the thermostat's local time, not UTC: it starts and ends
+# the vacation when its local clock reaches them (the app writes UTC, so its
+# planned vacations run early by the UTC offset; seen on 2026-12-17)
 INTERVAL = "interval"
 DATE_SIZE = 7
 PERIOD_SIZE = 2 * DATE_SIZE
@@ -288,7 +291,8 @@ def decode_value(kind: str, payload: bytes) -> Any:
 
 
 def _decode_date(raw: bytes) -> datetime | None:
-    return decode_value(DATETIME, raw[1:]) if raw[0] else None
+    """A vacation date: the thermostat's local time, so no time zone."""
+    return decode_value(DATETIME, raw[1:]).replace(tzinfo=None) if raw[0] else None
 
 
 # Message class of named codes that are not decoded (written only, or only named)
@@ -334,22 +338,21 @@ def write_byte(code: Code, value: int) -> bytes:
 
 
 def encode_date(value: datetime | None) -> bytes:
-    """A date as the thermostat stores it: valid flag, then UTC to the second."""
+    """A vacation date as the thermostat stores it: valid flag, then its local time."""
     if value is None:
         return bytes(DATE_SIZE)
-    if value.tzinfo is None:
-        # astimezone would assume the local zone, which is not the caller's intent
-        raise ValueError("Vacation dates need a time zone")
-    utc = value.astimezone(UTC)
+    if value.tzinfo is not None:
+        # Written as is, an aware date would be read in the thermostat's zone
+        raise ValueError("Vacation dates are the thermostat's local time, without a time zone")
     return bytes(
         [
             1,
-            utc.second,
-            utc.minute,
-            utc.hour,
-            utc.isoweekday() << 5 | utc.day,
-            utc.month,
-            utc.year - 2000,
+            value.second,
+            value.minute,
+            value.hour,
+            value.isoweekday() << 5 | value.day,
+            value.month,
+            value.year - 2000,
         ]
     )
 
