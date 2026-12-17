@@ -281,6 +281,22 @@ async def test_cancelling_a_vacation_under_way_waits_for_it_to_end(
             await change
 
 
+async def test_preset_away_reads_back_the_period(socket_enabled, monkeypatch) -> None:
+    """Else a period planned before stays shown during the immediate vacation."""
+    monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
+    async with thermostat_in(ControlState.AT_HOME) as (thermostat, fake):
+        await thermostat.set_mode(api.MODE_VACATION)
+        out = dominion.write_away_cleared() + dominion.write_bool(
+            Code.SCHEDULER_AWAY_ISPLANNED, True
+        )
+        assert await fake.message_starting_with(out) == (
+            out
+            + dominion.read_request(Code.SCHEDULER_CONTROL_INFO)
+            + dominion.read_request(Code.SCHEDULER_AWAY_ISPLANNED)
+            + dominion.read_request(Code.SCHEDULER_AWAY)
+        )
+
+
 async def test_a_vacation_starting_now_ends_an_override_first(socket_enabled, monkeypatch) -> None:
     monkeypatch.setattr(api, "STATE_CONFIRM_TIMEOUT", 0.1)
     start, end = _soon(), _soon(days=8)

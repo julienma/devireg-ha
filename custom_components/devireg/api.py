@@ -797,6 +797,10 @@ class Thermostat:
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if mode == MODE_OVERRIDE and comfort is not None:
             read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
+        if mode == MODE_VACATION or state is ControlState.VACATION:
+            # The period is cleared: else a period planned before stays shown
+            # (see vacation_period) until the thermostat pushes it or the next poll
+            read_back += (Code.SCHEDULER_AWAY,)
         await self._send_and_confirm(out, read_back, mode, state)
 
     async def _send_and_confirm(

@@ -62,8 +62,9 @@ optional.
   switches by itself at the start. At the end it returns by itself to its
   base mode (schedule or manual).
 - **A thermostat that is Off is skipped**, not an error: it is already as low as it goes, and a
-  whole-house vacation must not fail because one room is turned off (in summer, say). Its attributes
-  stay empty, so a dashboard shows it got no period. Presets stay refused while Off, unchanged.
+  whole-house vacation must not fail because one room is turned off (in summer, say). Its period is
+  left as it was: empty unless one was planned before (in the app, say), which it keeps. The skip is
+  logged. Presets stay refused while Off, unchanged.
 - **Partial failure**: every reachable thermostat gets the period; then the action raises one
   `HomeAssistantError` naming the thermostats that did not get it, including those of a house that
   is not loaded (setup failed or retrying).
