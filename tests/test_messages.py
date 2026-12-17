@@ -21,7 +21,7 @@ CLOCK_TICK = bytes([MsgClass.DOMINION_SYSTEM]) + (29237).to_bytes(2, "little") +
 MYSTERY = bytes([MsgClass.DOMINION_SYSTEM]) + (31000).to_bytes(2, "little") + b"\x01\x07"
 # Pushed every second on hardware, named by the openHAB binding but not used
 RUNTIME_STATS = bytes([MsgClass.DOMINION_SYSTEM]) + (29264).to_bytes(2, "little") + b"\x02\x01\x02"
-# Seen every ~7 s: the unreliable "connected to server" flag flipping
+# Pushed every ~7.6 s by thermostats that keep dropping out: the "connected to server" flag
 CLOUD_FLAG_ON = _packet(Code.MDG_CONNECTED_TO_SERVER, b"\x01")
 CLOUD_FLAG_OFF = _packet(Code.MDG_CONNECTED_TO_SERVER, b"\x00")
 

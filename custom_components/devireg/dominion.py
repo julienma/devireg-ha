@@ -208,8 +208,9 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.SYSTEM_TIME_ISVALID: (MsgClass.DOMINION_SYSTEM, BOOL),
 }
 
-# Pushed but not decoded: thermostats flip MDG_CONNECTED_TO_SERVER every few
-# seconds whatever their real connection, and nothing uses it
+# Pushed but not decoded: thermostats that keep failing to reconnect to the
+# Danfoss server push MDG_CONNECTED_TO_SERVER at 0 every ~7.6 s while the relay
+# tunnel still works, and nothing uses it
 IGNORED: frozenset[Code] = frozenset({Code.MDG_CONNECTED_TO_SERVER})
 
 HEADER_SIZE = 4

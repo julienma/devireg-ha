@@ -506,8 +506,8 @@ once at debug).
   the fork reads a value after 15 s of silence and reconnects after 30 s.
 - **What thermostats push** [obs]: their clock and runtime stats every second; on thermostats that keep
   dropping out, every ~7.6 s, the cloud flag at 0, its connect progress and the server disconnect count
-  + 1 (the firmware keeps failing to reconnect to the server while the relay tunnel still works); room, floor, top, bottom and uncompensated temperatures every
-  ~20 s, in hundredths of a degree; Wi-Fi strength regularly; any changed setting or state at once.
+  up by 1 (the firmware keeps failing to reconnect to the server while the relay tunnel still works);
+  room, floor, top, bottom and uncompensated temperatures every ~20 s, in hundredths of a degree; Wi-Fi strength regularly; any changed setting or state at once.
   Energy and other counters are **not** pushed: read them (the fork polls every 5 minutes).
 - **Thermostats briefly leave the grid** [obs]: some thermostats drop their own cloud link several times
   a day ("connection closed by peer", then code 1 refusals for 10–90 s). Real outages last 25–80 s.
