@@ -2,7 +2,8 @@
 
 Date: 2026-12-16. Status: implemented; 0.1.9.0 pre-release wrote the period without its length byte (fixed in
 0.1.9.1), and 0.1.9.1 wrote UTC where the thermostat reads local time (fixed in 0.1.9.2);
-0.1.9.3 (pre-release) also reads the period back after a vacation preset. Hardware checks under way (see "Hardware results"). Final release after them.
+0.1.9.3 (pre-release) also reads the period back after a vacation preset. Released in 0.1.9.4
+after the hardware checks (see "Hardware results"); checks 4 and 7 are left to document.
 
 ## Goal
 
