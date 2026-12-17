@@ -63,6 +63,12 @@
               "comfort": "Comfort",
               "economy": "Economy"
             }
+          },
+          "vacation_start": {
+            "name": "Vacation start"
+          },
+          "vacation_end": {
+            "name": "Vacation end"
           }
         }
       }
@@ -187,6 +193,38 @@
     },
     "temperature_in_vacation": {
       "message": "During a vacation, set the vacation temperature with its own entity."
+    },
+    "vacation_end_in_past": {
+      "message": "The end of the vacation must be in the future."
+    },
+    "vacation_end_before_start": {
+      "message": "The end of the vacation must be after its start."
+    },
+    "no_thermostat_targeted": {
+      "message": "The target has no DEVIreg thermostat."
+    },
+    "vacation_not_sent": {
+      "message": "These thermostats did not get the request: {names}."
+    }
+  },
+  "services": {
+    "set_vacation": {
+      "name": "Set vacation",
+      "description": "Plans a vacation on the thermostats: from the start to the end they heat to their vacation temperature, then return to their mode by themselves, even if Home Assistant is down. Without a target, every DEVIreg thermostat. Thermostats that are off are left off.",
+      "fields": {
+        "start": {
+          "name": "Start",
+          "description": "When the vacation starts. Now if empty or past."
+        },
+        "end": {
+          "name": "End",
+          "description": "When the thermostats return to their mode. Leave time for the floor to warm up before you arrive."
+        }
+      }
+    },
+    "cancel_vacation": {
+      "name": "Cancel vacation",
+      "description": "Cancels the vacation planned or under way: the thermostats return to their mode. Without a target, every DEVIreg thermostat."
     }
   }
 }

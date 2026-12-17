@@ -1,0 +1,10 @@
+{
+  "services": {
+    "set_vacation": {
+      "service": "mdi:airplane-takeoff"
+    },
+    "cancel_vacation": {
+      "service": "mdi:airplane-off"
+    }
+  }
+}

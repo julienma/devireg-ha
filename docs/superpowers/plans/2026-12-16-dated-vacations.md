@@ -1298,6 +1298,8 @@ Sur Entrée, logs de debug activés pendant l'essai (`logger: logs: custom_compo
    départ.
 5. [ ] **Annulation de vacances futures** : `devireg.cancel_vacation` ; plus rien dans HA ni dans
    l'app.
+6. [ ] **Annulation de vacances datées en cours** : `devireg.cancel_vacation` pendant des
+   vacances datées ; relever la période que le thermostat réécrit (HA ne doit rien afficher).
 
 Octets à relever dans les logs : la période écrite par l'app (`079c720e…`), pour vérifier l'octet
 de validité (1 supposé).

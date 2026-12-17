@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 import logging
 import random
 import time
@@ -58,12 +58,22 @@ COUNTERS = (
     Code.MDG_PAIRING_COUNT,
     Code.SYSTEM_TIME_OFFSET,
     Code.SYSTEM_TIME_ISVALID,
+    # The vacation period: pushed on connection, polled in case the app
+    # changes it without the thermostat pushing it
+    Code.SCHEDULER_AWAY,
+    Code.SCHEDULER_AWAY_ISPLANNED,
 )
 PING_AFTER = 15
 STALE_AFTER = 30
 # A mode change waits this long at most for the thermostat to report the
 # requested state (usually well under a second through the cloud relay)
 STATE_CONFIRM_TIMEOUT = 5
+# Asked back with every vacation command
+VACATION_READ_BACK = (
+    Code.SCHEDULER_AWAY,
+    Code.SCHEDULER_AWAY_ISPLANNED,
+    Code.SCHEDULER_CONTROL_INFO,
+)
 
 
 class DeviRegError(Exception):
@@ -368,7 +378,7 @@ class Thermostat:
         # Base mode last seen on this connection, for pauses, vacations and off
         # (see base_mode)
         self._last_base: str | None = None
-        # Mode changes waiting for their state (see set_mode): (mode, state
+        # Mode changes waiting for their state (see _send_and_confirm): (mode, state
         # before, future)
         self._state_waiters: list[tuple[str, ControlState, asyncio.Future[None]]] = []
 
@@ -416,6 +426,29 @@ class Thermostat:
     def schedule_period(self) -> str | None:
         """comfort or economy while following the schedule, else None."""
         return STATE_TO_PERIOD.get(self.control_state)
+
+    def vacation_period(
+        self, now: datetime | None = None
+    ) -> tuple[datetime | None, datetime | None]:
+        """(start, end) of the vacation planned or under way, else (None, None).
+
+        After a cancel or the end the thermostat writes a period back, still
+        marked planned: the past one, or the original one of a vacation
+        cancelled under way (its end still ahead). A start in the past only
+        counts while the thermostat is in vacation, and an immediate vacation
+        has no end; a period whose end is past is none. A vacation paused or
+        turned off meanwhile is hidden too, which is accepted.
+        """
+        period = self.values.get(Code.SCHEDULER_AWAY)
+        if not self.values.get(Code.SCHEDULER_AWAY_ISPLANNED) or period is None:
+            return None, None
+        start, end = (self._house.from_local(date) for date in period)
+        now = now or datetime.now(UTC)
+        if start is not None and start <= now and self.control_state is not ControlState.VACATION:
+            return None, None
+        if end is not None and end <= now:
+            return None, None
+        return start, end
 
     @property
     def target_temperature(self) -> float | None:
@@ -624,7 +657,7 @@ class Thermostat:
             if known in dominion.IGNORED:
                 continue
             if known not in dominion.CODE_INFO:
-                # Named but not used (or write-only, such as SCHEDULER_AWAY)
+                # Named but not used
                 self._log_once(code, f"{known.name}, not decoded", payload)
                 continue
             kind = dominion.CODE_INFO[known][1]
@@ -707,7 +740,7 @@ class Thermostat:
 
         The answers update the entities without waiting for the thermostat to
         push them. SCHEDULER_CONTROL_INFO is answered before mode commands
-        apply, with the old state (see set_mode, which waits for the new one).
+        apply, with the old state (see _send_and_confirm, which waits for the new one).
         """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")
@@ -764,12 +797,24 @@ class Thermostat:
         read_back: tuple[Code, ...] = (Code.SCHEDULER_CONTROL_INFO, Code.SCHEDULER_AWAY_ISPLANNED)
         if mode == MODE_OVERRIDE and comfort is not None:
             read_back += (Code.SCHEDULER_SETPOINT_TEMPORARY,)
-        # Wait for the requested state, pushed by the thermostat once it has
-        # handled the commands (the read-back answers before, with the old
-        # state): what follows (a temperature, an automation's next step) then
-        # sees the new mode. Late answers are not an error.
+        if mode == MODE_VACATION or state is ControlState.VACATION:
+            # The period is cleared: else a period planned before stays shown
+            # (see vacation_period) until the thermostat pushes it or the next poll
+            read_back += (Code.SCHEDULER_AWAY,)
+        await self._send_and_confirm(out, read_back, mode, state)
+
+    async def _send_and_confirm(
+        self, out: bytes, read_back: tuple[Code, ...], mode: str, before: ControlState
+    ) -> None:
+        """Send, then wait for the state that shows mode (see mode_reached).
+
+        The state is pushed by the thermostat once it has handled the commands
+        (the read-back answers before, with the old state): what follows (a
+        temperature, an automation's next step) then sees the new mode. Late
+        answers are not an error.
+        """
         confirmed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        waiter = (mode, state, confirmed)
+        waiter = (mode, before, confirmed)
         self._state_waiters.append(waiter)
         try:
             await self._send(out, read_back)
@@ -788,6 +833,53 @@ class Thermostat:
                 self._state_waiters.remove(waiter)
             confirmed.cancel()
 
+    async def set_vacation(self, start: datetime, end: datetime) -> bool:
+        """Plan a vacation from start to end, like the app's "Planifier la période".
+
+        The thermostat starts and ends it by itself, back to its base mode.
+        One that is Off is left alone (False): it is already as low as it
+        goes. Waits for the vacation state when the vacation starts now.
+        """
+        # Values outlive the connection: an Off seen before an outage must not
+        # hide a thermostat that did not get the vacation
+        if not self.connected:
+            raise DeviRegError(f"{self.name} is not connected")
+        state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot plan a vacation right now")
+        if state is ControlState.OFF:
+            # Logged: otherwise a whole-house vacation that skipped a room leaves no trace
+            _LOGGER.info("%s is off: no vacation planned", self.name)
+            return False
+        out = dominion.write_away(
+            self._house.to_local(start), self._house.to_local(end)
+        ) + dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, True)
+        # Decided on Home Assistant's clock: a thermostat whose clock is behind
+        # starts the vacation when its own clock reaches the start (the wait
+        # then only logs at debug)
+        if start <= datetime.now(UTC):
+            # Like preset away (mode_commands): end a pause or an override
+            # first, and an override waiting under a pause on the schedule
+            if state is ControlState.PAUSE and self.base_mode == MODE_SCHEDULE:
+                out = _leave(state) + _leave(ControlState.AT_HOME_OVERRIDE) + out
+            elif state in (ControlState.PAUSE, ControlState.AT_HOME_OVERRIDE):
+                out = _leave(state) + out
+            await self._send_and_confirm(out, VACATION_READ_BACK, MODE_VACATION, state)
+        else:
+            await self._send(out, VACATION_READ_BACK)
+        return True
+
+    async def cancel_vacation(self) -> None:
+        """Clear the vacation period, planned or under way (like the app)."""
+        state = self.control_state
+        if state is None or state not in STATE_TO_MODE:
+            raise DeviRegError(f"{self.name} cannot cancel a vacation right now")
+        out = _leave(ControlState.VACATION)
+        if state is ControlState.VACATION:
+            await self._send_and_confirm(out, VACATION_READ_BACK, MODE_NONE, state)
+        else:
+            await self._send(out, VACATION_READ_BACK)
+
 
 class DeviRegHouse:
     """A shared house: one grid connection plus a tunnel per thermostat."""
@@ -797,15 +889,26 @@ class DeviRegHouse:
         private_key: str,
         rooms: list[Room],
         servers: list[tuple[str, int]] | None = None,
+        time_zone: Callable[[], tzinfo] = lambda: UTC,
     ) -> None:
         self._private_key = bytes.fromhex(private_key)
         self._servers = servers
+        # The thermostats' zone (the house's), asked on each use: it can change
+        self._time_zone = time_zone
         self._grid: Grid | None = None
         # The grid connection attempt in progress, shared by every caller
         self._connecting: asyncio.Task[Grid] | None = None
         self._grid_connections = 0
         self._listeners: list[Callable[[Thermostat], None]] = []
         self.thermostats = {room.peer_id: Thermostat(self, room) for room in rooms}
+
+    def to_local(self, value: datetime) -> datetime:
+        """A vacation date as the thermostats keep it: local time, no zone."""
+        return value.astimezone(self._time_zone()).replace(tzinfo=None)
+
+    def from_local(self, value: datetime | None) -> datetime | None:
+        """A vacation date read from a thermostat, back with the house's zone."""
+        return value.replace(tzinfo=self._time_zone()) if value is not None else None
 
     async def start(self) -> None:
         """Connect to the grid, then start every thermostat connection."""
