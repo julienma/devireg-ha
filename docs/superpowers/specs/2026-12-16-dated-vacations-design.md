@@ -164,6 +164,10 @@ release. They go into `ESSAI.md` as a new section.
   read-back after `none` gave `ISPLANNED = false` and state 3 in the same second.
 - Check 5: a vacation planned 01:00–02:00 on Couloir, cancelled from HA before it started: empty
   period and `ISPLANNED = false`, the thermostat stayed on its schedule.
+- Check 6: a dated vacation started from HA (00:44:47–02:00, Couloir, state 4 within 54 ms) then
+  cancelled: the thermostat wrote back a start at the day's 00:00 with no end (not the dated
+  period), `ISPLANNED` ended false, and it went back to its schedule (state 3, no override); the
+  attributes stayed empty.
 - **A vacation that ends by itself stays marked as planned** (`ISPLANNED = true`, the past period
   kept), seen on the six thermostats after the app's vacation of 2026-12-17. The app then says a
   vacation is under way. `cancel_vacation` with no target cleared it on all seven, and the app's
