@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 import inspect
+import logging
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -28,6 +29,11 @@ import voluptuous as vol
 
 from .api import DeviRegError, Thermostat
 from .const import CONF_NAME, CONF_PEER_ID, CONF_ROOMS, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+# Older Home Assistant releases took hass first
+_EXTRACT_TAKES_HASS = "hass" in inspect.signature(service.async_extract_entity_ids).parameters
 
 SERVICE_SET_VACATION = "set_vacation"
 SERVICE_CANCEL_VACATION = "cancel_vacation"
@@ -99,8 +105,10 @@ async def _targets(call: ServiceCall) -> tuple[list[Thermostat], list[str]]:
         for room in entry.data[CONF_ROOMS]:
             peer_id = room[CONF_PEER_ID]
             entity_id = registry.async_get_entity_id("climate", DOMAIN, f"{peer_id}_climate")
-            found.append((entity_id, house.thermostats[peer_id] if house else room[CONF_NAME]))
-    if any(call.data.get(key) for key in TARGET_FIELDS) and (
+            thermostat = house.thermostats.get(peer_id) if house else None
+            found.append((entity_id, thermostat or room[CONF_NAME]))
+    # By presence, not truthiness: an empty target selects nothing, not the house
+    if any(key in call.data for key in TARGET_FIELDS) and (
         call.data.get(ATTR_ENTITY_ID) != ENTITY_MATCH_ALL
     ):
         selected = await _referenced_entity_ids(call)
@@ -115,8 +123,7 @@ async def _targets(call: ServiceCall) -> tuple[list[Thermostat], list[str]]:
 
 async def _referenced_entity_ids(call: ServiceCall) -> set[str]:
     """Entities named in the target, directly or through devices, areas, floors, labels."""
-    if "hass" in inspect.signature(service.async_extract_entity_ids).parameters:
-        # Older Home Assistant releases took hass first
+    if _EXTRACT_TAKES_HASS:
         return await service.async_extract_entity_ids(call.hass, call)
     return await service.async_extract_entity_ids(call)
 
@@ -131,6 +138,10 @@ async def _run(
     failed = list(not_loaded)
     for thermostat, result in zip(thermostats, results, strict=True):
         if isinstance(result, DeviRegError):
+            failed.append(thermostat.name)
+        elif isinstance(result, Exception):
+            # One thermostat's bug must not hide the outcome of the others
+            _LOGGER.error("Vacation request failed for %s", thermostat.name, exc_info=result)
             failed.append(thermostat.name)
         elif isinstance(result, BaseException):
             raise result

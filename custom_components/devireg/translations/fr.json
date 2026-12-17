@@ -198,7 +198,7 @@
       "message": "La cible ne contient aucun thermostat DEVIreg."
     },
     "vacation_not_sent": {
-      "message": "Ces thermostats n'ont pas reçu la demande : {names}. Les autres l'ont reçue."
+      "message": "Ces thermostats n'ont pas reçu la demande : {names}."
     }
   },
   "services": {

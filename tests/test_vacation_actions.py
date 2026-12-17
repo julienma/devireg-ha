@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -187,3 +187,60 @@ async def test_cancel_without_target_clears_every_thermostat(
             dominion.write_away_cleared()
             + dominion.write_bool(Code.SCHEDULER_AWAY_ISPLANNED, False)
         )
+
+
+async def test_an_empty_target_selects_nothing(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(ServiceValidationError) as error:
+            await _call(hass, "set_vacation", {"entity_id": [], "end": _soon(days=8)})
+        assert error.value.translation_key == "no_thermostat_targeted"
+        assert _writes(fake) == []
+
+
+async def test_entity_id_all_reaches_every_thermostat(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    start, end = _soon(days=1), _soon(days=8)
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        await _call(hass, "set_vacation", {"entity_id": "all", "start": start, "end": end})
+        assert await fake.message_starting_with(_planned(start, end))
+
+
+async def test_cancel_names_a_thermostat_not_reached(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME, other_rooms=1) as fake:
+        with pytest.raises(HomeAssistantError) as error:
+            await _call(hass, "cancel_vacation", {})
+        assert error.value.translation_placeholders == {"names": "Room 0"}
+        assert await fake.message_starting_with(dominion.write_away_cleared())
+
+
+async def test_a_disabled_house_is_left_out(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={"rooms": [{"peer_id": "cd" * 32, "name": "Garage"}]},
+            disabled_by=ConfigEntryDisabler.USER,
+        ).add_to_hass(hass)
+        await _call(hass, "cancel_vacation", {})
+        assert await fake.message_starting_with(dominion.write_away_cleared())
+
+
+async def test_an_unexpected_error_does_not_hide_the_others(
+    hass: HomeAssistant, socket_enabled, monkeypatch
+) -> None:
+    original = api.Thermostat.set_vacation
+
+    async def broken(self, start, end):
+        if self.name == "Room 0":
+            raise RuntimeError("boom")
+        return await original(self, start, end)
+
+    monkeypatch.setattr(api.Thermostat, "set_vacation", broken)
+    start, end = _soon(days=1), _soon(days=8)
+    async with house_with(hass, ControlState.AT_HOME, other_rooms=1) as fake:
+        with pytest.raises(HomeAssistantError) as error:
+            await _call(hass, "set_vacation", {"start": start, "end": end})
+        assert error.value.translation_placeholders == {"names": "Room 0"}
+        assert await fake.message_starting_with(_planned(start, end))
