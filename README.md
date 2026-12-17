@@ -130,12 +130,17 @@ time, and return to their mode (Auto or Manual).
 Both take the usual target. Without one (or with `entity_id: all`), they apply to every DEVIreg
 thermostat, as the app does; with one, only to the DEVIreg thermostats in it. An empty target list
 selects nothing and is refused. If a thermostat cannot get the request (its house is not loaded or
-not reachable), the error names it, and the others still get the request.
+not reachable), the error names it, and the others still get the request. The *Actions* tool in the
+developer tools insists on a target: give it `entity_id: all` for the whole house.
 
 The climate entity's `vacation_start` and `vacation_end` attributes show the vacation planned or
 under way (an immediate vacation, preset *Vacation*, has no end), and are empty otherwise. A vacation
 that has already started only shows while the thermostat is in vacation: the period the thermostat
 writes back after a cancel or an end is not shown.
+
+When a vacation ends by itself, the thermostat keeps it marked as planned, and the app then says a
+vacation is under way, though none is. `devireg.cancel_vacation` clears it. A vacation planned in the
+app does the same.
 
 The thermostats read vacation dates as their local time, so the integration writes them in Home
 Assistant's time zone, and they start and end at the time you asked. The DEVIsmart app writes UTC

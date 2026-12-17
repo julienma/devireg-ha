@@ -280,7 +280,13 @@ What the app does **[obs]** (debug logs, December 2026):
   the schedule (state 3 in economy, `00 03 06 01`). Seen on 2026-12-11.
 - **Immediate vacation** ("Oui"): the same writes as this fork (period cleared, `ISPLANNED = true`); the
   thermostat then fills in a start itself, with no end. After the vacation is cancelled, the thermostat
-  writes the past period back with `ISPLANNED = true`; the app does not show it.
+  writes the past period back with `ISPLANNED = true`; the app does not show it. Seen again on
+  2026-12-18: when `ISPLANNED` is still true as the cleared period arrives, the thermostat takes it for
+  an immediate vacation for a few milliseconds (state 4, a start at the day's 00:00), then
+  `ISPLANNED = false` ends it; it keeps that start, with `ISPLANNED = false`.
+- **End of a planned vacation**: the thermostat returns to its schedule by itself but keeps the
+  period with `ISPLANNED = true` **[obs, 2026-12-18]**; the app then says a vacation is under way
+  until it is cancelled.
 - **Planned vacation**: the period (start, end) then `ISPLANNED = true`. The hours the app writes are
   UTC, but **the thermostat reads them as its local time** [obs, 2026-12-17]: planned 11:00–12:00 in
   Paris, written 10:00–11:00, the seven thermostats went into vacation at 10:00:02–10:00:07 and back
@@ -492,7 +498,7 @@ once at debug).
 | DOMINION_SCHEDULER | 29336 | SCHEDULER_SETPOINT_FLOOR_COMFORT_ENABLED | 1 boolean Enable keeping minimal floor temperature | decoded (bool), written |  |
 | DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal), written |  |
 | DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written | the override (state 8) setpoint; the app writes the comfort setpoint into it, after command 6 |
-| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation |
+| DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation; stays true after a planned vacation ends by itself |
 | DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | pushed when the app changes it; dates in the thermostat's local time, but the app writes UTC (12:00–20:00 in Paris written 11:00–19:00, and run then); the thermostat fills in the start of an immediate vacation as the day at 00:00, and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0; 0.1.9.1 adds the length byte; 0.1.9.2 writes local time) |
 | DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
 | DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |

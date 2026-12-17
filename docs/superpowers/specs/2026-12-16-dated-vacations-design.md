@@ -34,7 +34,10 @@ From the app tests of 2026-12-07 / 2026-12-09 (`docs/PROTOCOL.md` section 7):
   `ISPLANNED = true`. The thermostat fills in a start itself, with no end: the day the vacation
   began, at 00:00 UTC (which is why it "did not match" the time).
 - Cancelling: an empty period and `ISPLANNED = false`. The thermostat then writes the past period
-  back with `ISPLANNED = true`; the app does not show it.
+  back with `ISPLANNED = true`; the app does not show it. (Read again on 2026-12-18: if `ISPLANNED`
+  is still true when the empty period arrives, the thermostat takes it for an immediate vacation for
+  a few milliseconds, fills in a start at 00:00, then `ISPLANNED = false` ends it; it keeps that
+  start with `ISPLANNED = false`.)
 - The integration does not decode `SCHEDULER_AWAY` today (it only writes the empty period).
 
 ## Actions
@@ -151,6 +154,24 @@ release. They go into `ESSAI.md` as a new section.
 - Couloir came back from the vacation in an override (state 8) instead of its schedule, unlike the
   six others; it had been power-cycled and reached directly by the local control work that morning.
   To watch: whether a vacation ending on a thermostat restarted during it can leave an override.
+
+2026-12-18, 0.1.9.3:
+
+- Check 1 (rest): `set_vacation` from HA for 00:18–00:19 on Couloir: it went into vacation at
+  00:18:01 and back to its schedule (economy, state 3, no override) at 00:19:01; the attributes showed
+  00:18 / 00:19 local time, then emptied.
+- Preset `away` then `none` on Couloir: the thermostat filled in a start at the day's 00:00, then the
+  read-back after `none` gave `ISPLANNED = false` and state 3 in the same second.
+- Check 5: a vacation planned 01:00–02:00 on Couloir, cancelled from HA before it started: empty
+  period and `ISPLANNED = false`, the thermostat stayed on its schedule.
+- **A vacation that ends by itself stays marked as planned** (`ISPLANNED = true`, the past period
+  kept), seen on the six thermostats after the app's vacation of 2026-12-17. The app then says a
+  vacation is under way. `cancel_vacation` with no target cleared it on all seven, and the app's
+  message went. Documented in the README; the integration does not clear it by itself (the next
+  `set_vacation` overwrites it anyway).
+- The *Actions* developer tool refuses an action whose `services.yaml` declares a target when it
+  has none (a frontend check, automations and scripts are not affected): `entity_id: all` works
+  there. Documented in the README.
 
 ## Tests
 
