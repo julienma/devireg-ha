@@ -113,8 +113,47 @@ the app.
 - A mode or preset change returns once the thermostat reports the requested state (5 s at most), so
   a script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
   the mode first.
-- Planned vacations (start and end dates) set in the app are followed and shown; they cannot be set
-  from Home Assistant yet.
+- Planned vacations: see [Dated vacations](#dated-vacations).
+
+## Dated vacations
+
+Two actions plan the thermostats' own vacation, like *Planifier la période* in the app. The
+thermostats then start and end it by themselves, even if Home Assistant or the cloud is down at that
+time, and return to their mode (Auto or Manual).
+
+- `devireg.set_vacation`: `end` (required) and `start` (optional, now by default). An end in the
+  past is refused. A thermostat that is off is left off. Dates without a time zone are in Home
+  Assistant's.
+- `devireg.cancel_vacation`: cancels the vacation planned or under way. Preset *None* still ends a
+  vacation under way.
+
+Both take the usual target. Without one (or with `entity_id: all`), they apply to every DEVIreg
+thermostat, as the app does; with one, only to the DEVIreg thermostats in it. An empty target list
+selects nothing and is refused. If a thermostat cannot get the request (its house is not loaded or
+not reachable), the error names it, and the others still get the request.
+
+The climate entity's `vacation_start` and `vacation_end` attributes show the vacation planned or
+under way (an immediate vacation, preset *Vacation*, has no end), and are empty otherwise. A vacation
+that has already started only shows while the thermostat is in vacation: the period the thermostat
+writes back after a cancel or an end is not shown.
+
+A floor takes hours to warm up: end the vacation before you arrive. For example, in an automation
+with an `input_datetime.arrival` (it needs both date and time) and an
+`input_number.heating_lead_hours`. The condition skips a trip shorter than the lead time, which the
+action would refuse:
+
+```yaml
+actions:
+  - condition: template
+    value_template: >
+      {{ (states('input_datetime.arrival') | as_datetime | as_local)
+         - timedelta(hours=states('input_number.heating_lead_hours') | float) > now() }}
+  - action: devireg.set_vacation
+    data:
+      end: >
+        {{ ((states('input_datetime.arrival') | as_datetime | as_local)
+            - timedelta(hours=states('input_number.heating_lead_hours') | float)).isoformat() }}
+```
 
 ## Development
 
