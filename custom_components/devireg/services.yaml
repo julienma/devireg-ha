@@ -1,0 +1,18 @@
+set_vacation:
+  target:
+    entity:
+      integration: devireg
+      domain: climate
+  fields:
+    start:
+      selector:
+        datetime:
+    end:
+      required: true
+      selector:
+        datetime:
+cancel_vacation:
+  target:
+    entity:
+      integration: devireg
+      domain: climate
