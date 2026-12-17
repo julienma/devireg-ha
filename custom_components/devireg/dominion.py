@@ -264,8 +264,9 @@ def decode_value(kind: str, payload: bytes) -> Any:
             year + 2000, month, day & 31, hour & 63, minute, second, tzinfo=UTC
         )
     if kind == INTERVAL:
-        if len(payload) < 2 * DATE_SIZE:
-            raise ValueError("Short vacation period")
+        # Exactly two dates: another layout would be read misaligned
+        if len(payload) != 2 * DATE_SIZE:
+            raise ValueError("Unexpected vacation period size")
         return _decode_date(payload[:DATE_SIZE]), _decode_date(payload[DATE_SIZE : 2 * DATE_SIZE])
     if kind == WIZARD:
         # Installer setup, sent as an array: length byte, then sensor type,

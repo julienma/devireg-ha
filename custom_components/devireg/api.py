@@ -844,6 +844,8 @@ class Thermostat:
         if state is None or state not in STATE_TO_MODE:
             raise DeviRegError(f"{self.name} cannot plan a vacation right now")
         if state is ControlState.OFF:
+            # Logged: otherwise a whole-house vacation that skipped a room leaves no trace
+            _LOGGER.info("%s is off: no vacation planned", self.name)
             return False
         out = dominion.write_away(start, end) + dominion.write_bool(
             Code.SCHEDULER_AWAY_ISPLANNED, True

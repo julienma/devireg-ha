@@ -122,8 +122,8 @@ thermostats then start and end it by themselves, even if Home Assistant or the c
 time, and return to their mode (Auto or Manual).
 
 - `devireg.set_vacation`: `end` (required) and `start` (optional, now by default). An end in the
-  past is refused. A thermostat that is off is left off. Dates without a time zone are in Home
-  Assistant's.
+  past, or before the start, is refused; a start in the past becomes now. A thermostat that is off
+  is left off. Dates without a time zone are in Home Assistant's.
 - `devireg.cancel_vacation`: cancels the vacation planned or under way. Preset *None* still ends a
   vacation under way.
 

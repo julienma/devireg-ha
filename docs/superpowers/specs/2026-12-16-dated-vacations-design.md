@@ -1,6 +1,6 @@
 # Dated vacations
 
-Date: 2026-12-16. Status: approved design, not implemented. Target release: 0.1.9.0 (pre-release
+Date: 2026-12-16. Status: implemented in 0.1.9.0, hardware checks pending. Target release: 0.1.9.0 (pre-release
 first, then final release after the hardware checks).
 
 ## Goal
@@ -114,6 +114,8 @@ release. They go into `ESSAI.md` as a new section.
 5. **Cancel a future vacation**: nothing left, in HA nor in the app.
 6. **Cancel a dated vacation under way**: what period the thermostat writes back (the rule above
    hides it either way).
+7. **Future start during a vacation under way** (preset `away` or a dated one): whether the
+   thermostat ends the current vacation at once or keeps it until the new start.
 
 ## Tests
 

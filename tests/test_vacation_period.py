@@ -59,6 +59,11 @@ def test_a_short_period_is_rejected() -> None:
         dominion.decode_value(dominion.INTERVAL, bytes(13))
 
 
+def test_a_longer_period_is_rejected_rather_than_misread() -> None:
+    with pytest.raises(ValueError):
+        dominion.decode_value(dominion.INTERVAL, bytes(15))
+
+
 def test_writing_a_period() -> None:
     end = datetime(2027, 1, 3, 4, 0, tzinfo=UTC)
     assert dominion.write_away(CHRISTMAS_EVE, end) == dominion.write(

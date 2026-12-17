@@ -285,8 +285,8 @@ What the app does **[obs]** (debug logs, December 2026):
   UTC; the start the thermostat fills in itself for an immediate vacation did not match UTC
   (unexplained).
 - **Dated vacations from this fork** (0.1.9.0): the same writes as the app's planned vacation, dates
-  in UTC. Time zone and end-of-vacation behaviour to be confirmed on hardware (see the 0.1.9.0
-  pre-release checks).
+  in UTC. Time zone and end-of-vacation behaviour to be confirmed on hardware (see "Hardware checks" in
+  `docs/superpowers/specs/2026-12-16-dated-vacations-design.md`).
 - **Override** ("Chez vous ? Débuter la période de chauffage maintenant"): command 6 first, then
   `SETPOINT_TEMPORARY` = the comfort setpoint, in one message.
 - **Scope**: the app sends overrides, pause and vacation to every thermostat of the house, whatever

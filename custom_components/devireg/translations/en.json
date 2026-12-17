@@ -63,6 +63,12 @@
               "comfort": "Comfort",
               "economy": "Economy"
             }
+          },
+          "vacation_start": {
+            "name": "Vacation start"
+          },
+          "vacation_end": {
+            "name": "Vacation end"
           }
         }
       }
