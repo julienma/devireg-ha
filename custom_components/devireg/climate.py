@@ -18,6 +18,7 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import DeviRegConfigEntry
 from .api import (
@@ -99,11 +100,15 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        start, end = self.thermostat.vacation_period()
         return {
             "floor_temperature": self.thermostat.measured(Code.HEATING_TEMPERATURE_FLOOR),
             "room_temperature": self.thermostat.measured(Code.HEATING_TEMPERATURE_ROOM),
             # Lets automations act at the start of a comfort period
             "schedule_period": self.thermostat.schedule_period,
+            # The vacation planned or under way (no end: until cancelled)
+            "vacation_start": dt_util.as_local(start) if start else None,
+            "vacation_end": dt_util.as_local(end) if end else None,
         }
 
     @property
