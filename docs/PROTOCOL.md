@@ -226,7 +226,7 @@ read:      01 ‖ class ‖ code ‖ 00
 | version | 16 bits: major = high byte, minor = low byte; firmware shown as `major.minor.build` with `GLOBAL_SOFTWAREBUILDREVISION` |
 | string, byte[] | length (1) ‖ data, in a **fixed-size field** padded with zeros; a never-set string may be all zeros |
 | datetime | 6 bytes, **UTC**: second, minute, hour (& 63), day \| (weekday << 5, Monday = 1 … Sunday = 7), month, year − 2000 |
-| interval | 14 bytes: valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6), as the binding and this fork write it (the binding's table lists `SCHEDULER_AWAY` as 15 bytes; thermostats send 14). This fork writes the valid flag as 1 |
+| interval | an array of 15 bytes: length `0E` ‖ valid flag (1) ‖ start datetime (6) ‖ valid flag (1) ‖ end datetime (6), as the binding's table says (15 bytes). Thermostats send the length byte and store what is written as is: a write without it reads back shifted by one byte (0.1.9.0 did that). The valid flag is 1; a date with flag 0 is ignored |
 | wizard info | array: length `06` ‖ sensor type ‖ regulation type ‖ floor type ‖ room type ‖ output power / 25 W (255 = external relay) ‖ unknown (always 1) |
 
 Example **[obs]**: `SYSTEM_TIME` payload `10 22 17 41 0C 1A` = Tuesday 2026-12-01 23:34:16 UTC.
@@ -489,7 +489,7 @@ once at debug).
 | DOMINION_SCHEDULER | 29337 | SCHEDULER_SETPOINT_MAX_FLOOR | 2 decimal Maximum floor temperature setting | decoded (decimal), written |  |
 | DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written | the override (state 8) setpoint; the app writes the comfort setpoint into it, after command 6 |
 | DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation |
-| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | 14 bytes; the thermostat fills in the start of an immediate vacation (time does not match UTC), and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0) |
+| DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | pushed when the app changes it; the app writes UTC (12:00–20:00 in Paris read back as 11:00–19:00 UTC, 2026-12-17); the thermostat fills in the start of an immediate vacation as the day at 00:00 UTC, and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0; 0.1.9.1 adds the length byte) |
 | DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
 | DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |
 | DOMINION_LOGS | 29376 | LOG_RESET |  |  |  |

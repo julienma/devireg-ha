@@ -35,18 +35,20 @@ def test_no_date_is_seven_zero_bytes() -> None:
 
 def test_a_period_round_trips() -> None:
     end = datetime(2027, 1, 3, 4, 0, tzinfo=UTC)
-    raw = dominion.encode_date(CHRISTMAS_EVE) + dominion.encode_date(end)
+    raw = dominion.encode_period(CHRISTMAS_EVE, end)
     assert dominion.decode_value(dominion.INTERVAL, raw) == (CHRISTMAS_EVE, end)
 
 
 def test_an_immediate_vacation_has_a_start_and_no_end() -> None:
-    raw = dominion.encode_date(CHRISTMAS_EVE) + bytes(7)
+    raw = dominion.encode_period(CHRISTMAS_EVE, None)
     assert dominion.decode_value(dominion.INTERVAL, raw) == (CHRISTMAS_EVE, None)
 
 
 def test_an_empty_period() -> None:
-    assert dominion.decode_value(dominion.INTERVAL, bytes(14)) == (None, None)
-    assert dominion.write_away_cleared() == dominion.write(Code.SCHEDULER_AWAY, bytes(14))
+    assert dominion.decode_value(dominion.INTERVAL, bytes([14]) + bytes(14)) == (None, None)
+    assert dominion.write_away_cleared() == dominion.write(
+        Code.SCHEDULER_AWAY, bytes([14]) + bytes(14)
+    )
 
 
 def test_a_date_without_a_time_zone_is_rejected() -> None:
@@ -56,18 +58,46 @@ def test_a_date_without_a_time_zone_is_rejected() -> None:
 
 def test_a_short_period_is_rejected() -> None:
     with pytest.raises(ValueError):
-        dominion.decode_value(dominion.INTERVAL, bytes(13))
+        dominion.decode_value(dominion.INTERVAL, bytes([14]) + bytes(13))
 
 
 def test_a_longer_period_is_rejected_rather_than_misread() -> None:
     with pytest.raises(ValueError):
-        dominion.decode_value(dominion.INTERVAL, bytes(15))
+        dominion.decode_value(dominion.INTERVAL, bytes([14]) + bytes(15))
+
+
+def test_a_period_without_its_length_byte_is_rejected_rather_than_misread() -> None:
+    # What a thermostat sent back after 0.1.9.0 wrote the period without the
+    # length byte: the dates shifted by one
+    raw = bytes.fromhex("01003207910c1a01003707910c1a00")
+    with pytest.raises(ValueError):
+        dominion.decode_value(dominion.INTERVAL, raw)
+
+
+def test_a_period_planned_in_the_app_reads_back_in_utc() -> None:
+    # Pushed by Entrée on 2026-12-17 after planning 12:00-20:00 Paris time in the app
+    raw = bytes.fromhex("0e0100000b910c1a01000013910c1a")
+    assert dominion.decode_value(dominion.INTERVAL, raw) == (
+        datetime(2026, 12, 17, 11, 0, tzinfo=UTC),
+        datetime(2026, 12, 17, 19, 0, tzinfo=UTC),
+    )
+
+
+def test_the_start_of_an_immediate_vacation_is_a_day_at_midnight() -> None:
+    # Pushed after an immediate vacation from the app: the date it started, at
+    # 00:00 UTC, and no end
+    raw = bytes.fromhex("0e01000000910c1a00000000e00000")
+    assert dominion.decode_value(dominion.INTERVAL, raw) == (
+        datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+        None,
+    )
 
 
 def test_writing_a_period() -> None:
     end = datetime(2027, 1, 3, 4, 0, tzinfo=UTC)
     assert dominion.write_away(CHRISTMAS_EVE, end) == dominion.write(
-        Code.SCHEDULER_AWAY, dominion.encode_date(CHRISTMAS_EVE) + dominion.encode_date(end)
+        Code.SCHEDULER_AWAY,
+        bytes([14]) + dominion.encode_date(CHRISTMAS_EVE) + dominion.encode_date(end),
     )
 
 

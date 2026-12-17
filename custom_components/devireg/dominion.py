@@ -139,10 +139,12 @@ WIZARD = "wizard"
 COUNT = "count"
 # Seconds, minutes, hours, day | weekday << 5, month, year - 2000, in UTC
 DATETIME = "datetime"
-# Vacation period (SCHEDULER_AWAY, 14 bytes): start then end, each a valid
-# flag (0: no date) and a DATETIME
+# Vacation period (SCHEDULER_AWAY): an array, its length (14) then start and
+# end, each a valid flag (0: no date) and a DATETIME. Sent and stored with the
+# length byte: a write without it is stored shifted by one byte
 INTERVAL = "interval"
 DATE_SIZE = 7
+PERIOD_SIZE = 2 * DATE_SIZE
 # NVM_SCHEDULER_MODE, 4 bytes, observed (no other client decodes it): base mode
 # (0 schedule, 1 manual), state, previous state, unknown (always 1 so far).
 # Written on thermostat start, off and pause on/off, and pushed then and on
@@ -264,10 +266,11 @@ def decode_value(kind: str, payload: bytes) -> Any:
             year + 2000, month, day & 31, hour & 63, minute, second, tzinfo=UTC
         )
     if kind == INTERVAL:
-        # Exactly two dates: another layout would be read misaligned
-        if len(payload) != 2 * DATE_SIZE:
-            raise ValueError("Unexpected vacation period size")
-        return _decode_date(payload[:DATE_SIZE]), _decode_date(payload[DATE_SIZE : 2 * DATE_SIZE])
+        # An array: its length (14), then two dates. Another layout would be
+        # read misaligned
+        if len(payload) != 1 + PERIOD_SIZE or payload[0] != PERIOD_SIZE:
+            raise ValueError("Unexpected vacation period layout")
+        return _decode_date(payload[1 : 1 + DATE_SIZE]), _decode_date(payload[1 + DATE_SIZE :])
     if kind == WIZARD:
         # Installer setup, sent as an array: length byte, then sensor type,
         # regulation type, flooring type, room type, output power.
@@ -351,9 +354,14 @@ def encode_date(value: datetime | None) -> bytes:
     )
 
 
+def encode_period(start: datetime | None, end: datetime | None) -> bytes:
+    """A vacation period as the thermostat sends it: an array of 14 bytes."""
+    return bytes([PERIOD_SIZE]) + encode_date(start) + encode_date(end)
+
+
 def write_away(start: datetime | None, end: datetime | None) -> bytes:
     """Set the vacation period; no dates clears it."""
-    return write(Code.SCHEDULER_AWAY, encode_date(start) + encode_date(end))
+    return write(Code.SCHEDULER_AWAY, encode_period(start, end))
 
 
 def write_away_cleared() -> bytes:

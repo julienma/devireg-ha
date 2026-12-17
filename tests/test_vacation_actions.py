@@ -26,9 +26,7 @@ def _soon(**delta) -> datetime:
 
 
 def _period(start: datetime | None, end: datetime | None, planned: bool = True) -> bytes:
-    return _packet(
-        Code.SCHEDULER_AWAY, dominion.encode_date(start) + dominion.encode_date(end)
-    ) + _packet(Code.SCHEDULER_AWAY_ISPLANNED, b"\x01" if planned else b"\x00")
+    return _packet(Code.SCHEDULER_AWAY, dominion.encode_period(start, end)) + _packet(Code.SCHEDULER_AWAY_ISPLANNED, b"\x01" if planned else b"\x00")
 
 
 async def test_a_planned_vacation_is_shown(hass: HomeAssistant, socket_enabled) -> None:
@@ -155,8 +153,8 @@ async def test_a_start_in_the_past_becomes_now(
         before = dt_util.utcnow()
         await _call(hass, "set_vacation", {"start": _soon(days=-2), "end": end})
         message = await fake.message_starting_with(dominion.write(Code.SCHEDULER_AWAY, b"")[:4])
-        # Prefix byte, class, code (2), length: then the 14-byte period
-        start, written_end = dominion.decode_value(dominion.INTERVAL, message[5:19])
+        # Prefix byte, class, code (2), length: then the period (length byte, 14 bytes)
+        start, written_end = dominion.decode_value(dominion.INTERVAL, message[5:20])
         assert abs((start - before).total_seconds()) < 2
         assert written_end == end
 

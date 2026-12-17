@@ -81,7 +81,7 @@ async def test_house_end_to_end(socket_enabled) -> None:
         + _packet(Code.SCHEDULER_SETPOINT_COMFORT, (2200).to_bytes(2, "little"))
         + _packet(Code.SYSTEM_HEATING_INFO, b"\x01")
         # Real thermostats push their (empty) vacation period on connection
-        + _packet(Code.SCHEDULER_AWAY, bytes(14))
+        + _packet(Code.SCHEDULER_AWAY, bytes([14]) + bytes(14))
         + _packet(0x1234, b"\x00")
     )
     thermostat = FakeThermostat(initial)

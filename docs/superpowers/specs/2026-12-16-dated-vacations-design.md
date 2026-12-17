@@ -1,7 +1,7 @@
 # Dated vacations
 
-Date: 2026-12-16. Status: implemented in 0.1.9.0, hardware checks pending. Target release: 0.1.9.0 (pre-release
-first, then final release after the hardware checks).
+Date: 2026-12-16. Status: implemented; 0.1.9.0 pre-release wrote the period without its length byte, fixed in
+0.1.9.1 (pre-release); hardware checks under way (see "Hardware results"). Final release after them.
 
 ## Goal
 
@@ -22,15 +22,16 @@ would write half a period, and a `datetime` entity cannot be emptied from the UI
 
 From the app tests of 2026-12-07 / 2026-12-09 (`docs/PROTOCOL.md` section 7):
 
-- `SCHEDULER_AWAY` (29340) holds the period: two dates of 7 bytes, 14 bytes in all. A date is:
+- `SCHEDULER_AWAY` (29340) holds the period: an array, its length (`0E`) then two dates of 7 bytes,
+  15 bytes in all (corrected 2026-12-17: the length byte was missed at first). A date is:
   validity, seconds, minutes, hour, `weekday << 5 | day`, month, year − 2000. Validity 0 = no date;
-  14 zero bytes = no period.
+  14 zero bytes after the length = no period.
 - `SCHEDULER_AWAY_ISPLANNED` (29339) says whether the period is in use.
 - Planned vacation in the app: the period (start, end), then `ISPLANNED = true`. The hours the app
   writes are UTC.
 - Immediate vacation in the app ("Oui", and this integration's preset `away`): an empty period, then
-  `ISPLANNED = true`. The thermostat fills in a start itself, with no end. That start did not match
-  UTC (unexplained).
+  `ISPLANNED = true`. The thermostat fills in a start itself, with no end: the day the vacation
+  began, at 00:00 UTC (which is why it "did not match" the time).
 - Cancelling: an empty period and `ISPLANNED = false`. The thermostat then writes the past period
   back with `ISPLANNED = true`; the app does not show it.
 - The integration does not decode `SCHEDULER_AWAY` today (it only writes the empty period).
@@ -116,6 +117,22 @@ release. They go into `ESSAI.md` as a new section.
    hides it either way).
 7. **Future start during a vacation under way** (preset `away` or a dated one): whether the
    thermostat ends the current vacation at once or keeps it until the new start.
+
+## Hardware results
+
+2026-12-17, Entrée, 0.1.9.0 pre-release:
+
+- `set_vacation` starting now put every thermostat in vacation at once (HA, app and the thermostat's
+  own screen); cancelling from the app ended it everywhere.
+- **Bug**: 0.1.9.0 wrote the 14 bytes without the array's length byte. The thermostat stored them as
+  is and sent back `01003207910c1a01003707910c1a00`: the dates shifted by one byte, so the end it
+  kept was garbage. Every push of the period was also rejected by the decoder, which expected 14
+  bytes, so `vacation_start` / `vacation_end` stayed empty. Fixed in 0.1.9.1: the period is read and
+  written as `0E` ‖ 14 bytes.
+- Check 1 (in part): a period planned in the app for 12:00–20:00 Paris time read back as
+  11:00–19:00 UTC: the app writes UTC. The start the thermostat fills in for an immediate vacation
+  is the day at 00:00 UTC.
+- Check 2 (in part): the thermostat pushes the period when the app changes it.
 
 ## Tests
 
