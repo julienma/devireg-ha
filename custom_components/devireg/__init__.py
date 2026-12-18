@@ -79,6 +79,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> b
 
     # Entries are not unloaded on shutdown, so close connections explicitly
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop))
+    # Changing an option (the comfort/economy range) reloads the house
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -86,3 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> b
 async def async_unload_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _async_reload(hass: HomeAssistant, entry: DeviRegConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)

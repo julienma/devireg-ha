@@ -12,6 +12,8 @@ CONF_NAME: Final = "name"
 CONF_OTP: Final = "otp"
 CONF_USER_NAME: Final = "user_name"
 CONF_ADDON_CONFIG: Final = "addon_config"
+# Option: show comfort and economy as a range on the climate card
+CONF_SCHEDULE_RANGE: Final = "schedule_range"
 
 MIN_TEMP: Final = 5.0
 MAX_TEMP: Final = 35.0

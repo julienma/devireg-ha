@@ -40,6 +40,19 @@
       "already_configured": "Cette maison est déjà configurée."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options DEVIreg Smart",
+        "data": {
+          "schedule_range": "Confort et éco sur la carte climat"
+        },
+        "data_description": {
+          "schedule_range": "En programme, la carte climat affiche les températures éco et confort, et les déplacer modifie les consignes du programme pour tous les jours, comme l'app DEVIsmart. Sans l'option, changer la température pose une dérogation jusqu'à la prochaine période, comme l'écran du thermostat. Manuel, dérogation, vacances et pause gardent une seule température."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {
@@ -232,6 +245,9 @@
     },
     "schedule_not_sent": {
       "message": "Ces thermostats n'ont pas reçu le programme : {names}."
+    },
+    "range_not_available": {
+      "message": "Le confort et l'éco ne se règlent que quand le thermostat suit son programme, avec l'option activée."
     }
   },
   "services": {

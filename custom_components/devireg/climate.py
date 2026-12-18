@@ -6,6 +6,8 @@ from typing import Any
 
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     PRESET_AWAY,
     PRESET_HOME,
     PRESET_NONE,
@@ -33,9 +35,9 @@ from .api import (
     DeviRegError,
     RefusedError,
 )
-from .const import DOMAIN, MAX_TEMP, MIN_TEMP, TEMP_STEP
+from .const import CONF_SCHEDULE_RANGE, DOMAIN, MAX_TEMP, MIN_TEMP, TEMP_STEP
 from .coordinator import DeviRegCoordinator
-from .dominion import Code
+from .dominion import Code, ControlState
 from .entity import DeviRegEntity, all_thermostats
 
 PRESET_FROST_PROTECTION = "frost_protection"
@@ -62,7 +64,21 @@ async def async_setup_entry(
 ) -> None:
     """Set up one climate entity per thermostat."""
     coordinator = entry.runtime_data
-    async_add_entities(DeviRegClimate(coordinator, peer_id) for peer_id in all_thermostats(coordinator))
+    schedule_range = entry.options.get(CONF_SCHEDULE_RANGE, False)
+    async_add_entities(
+        DeviRegClimate(coordinator, peer_id, schedule_range)
+        for peer_id in all_thermostats(coordinator)
+    )
+
+
+BASE_FEATURES = (
+    ClimateEntityFeature.TARGET_TEMPERATURE
+    | ClimateEntityFeature.PRESET_MODE
+    | ClimateEntityFeature.TURN_ON
+    | ClimateEntityFeature.TURN_OFF
+)
+# Following the schedule with no override: comfort and economy both apply
+RANGE_STATES = (ControlState.AT_HOME, ControlState.AWAY)
 
 
 class DeviRegClimate(DeviRegEntity, ClimateEntity):
@@ -80,15 +96,24 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
     _attr_min_temp = MIN_TEMP
     _attr_max_temp = MAX_TEMP
     _attr_target_temperature_step = TEMP_STEP
-    _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.PRESET_MODE
-        | ClimateEntityFeature.TURN_ON
-        | ClimateEntityFeature.TURN_OFF
-    )
 
-    def __init__(self, coordinator: DeviRegCoordinator, peer_id: str) -> None:
+    def __init__(
+        self, coordinator: DeviRegCoordinator, peer_id: str, schedule_range: bool = False
+    ) -> None:
         super().__init__(coordinator, peer_id, "climate")
+        self._schedule_range = schedule_range
+        # The single setpoint stays supported with the range: automations
+        # (the Tempo ones) set an override with it. Home Assistant's card
+        # shows the range whenever the single setpoint is empty.
+        self._attr_supported_features = BASE_FEATURES | (
+            ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            if schedule_range
+            else ClimateEntityFeature(0)
+        )
+
+    @property
+    def _showing_range(self) -> bool:
+        return self._schedule_range and self.thermostat.control_state in RANGE_STATES
 
     @property
     def native_current_temperature(self) -> float | None:
@@ -113,11 +138,33 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
 
     @property
     def native_target_temperature(self) -> float | None:
+        if self._showing_range:
+            return None
         return self.thermostat.target_temperature
 
     @property
     def target_temperature(self) -> float | None:
         return self.native_target_temperature
+
+    @property
+    def native_target_temperature_low(self) -> float | None:
+        if not self._showing_range:
+            return None
+        return self.thermostat.get(Code.SCHEDULER_SETPOINT_ECONOMY)
+
+    @property
+    def target_temperature_low(self) -> float | None:
+        return self.native_target_temperature_low
+
+    @property
+    def native_target_temperature_high(self) -> float | None:
+        if not self._showing_range:
+            return None
+        return self.thermostat.get(Code.SCHEDULER_SETPOINT_COMFORT)
+
+    @property
+    def target_temperature_high(self) -> float | None:
+        return self.native_target_temperature_high
 
     @property
     def hvac_mode(self) -> HVACMode | None:
@@ -173,6 +220,17 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
                 raise HomeAssistantError(f"{self.thermostat.name} did not confirm its new mode")
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             await self._call(self.thermostat.set_target_temperature(temperature))
+        low, high = kwargs.get(ATTR_TARGET_TEMP_LOW), kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        if low is not None or high is not None:
+            # Home Assistant gives both, within bounds, low not above high
+            if not self._showing_range:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="range_not_available"
+                )
+            if high is not None:
+                await self._call(self.thermostat.set_value(Code.SCHEDULER_SETPOINT_COMFORT, high))
+            if low is not None:
+                await self._call(self.thermostat.set_value(Code.SCHEDULER_SETPOINT_ECONOMY, low))
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self._call(self.thermostat.set_mode(HVAC_TO_MODE[hvac_mode]))

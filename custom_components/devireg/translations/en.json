@@ -40,6 +40,19 @@
       "already_configured": "This house is already configured."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DEVIreg Smart options",
+        "data": {
+          "schedule_range": "Comfort and economy on the climate card"
+        },
+        "data_description": {
+          "schedule_range": "On the schedule, the climate card shows the economy and comfort temperatures, and moving them changes the schedule's setpoints for every day, like the DEVIsmart app. Without it, changing the temperature sets an override until the next period, like the thermostat's own screen. Manual, override, vacation and pause keep a single temperature."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {
@@ -232,6 +245,9 @@
     },
     "schedule_not_sent": {
       "message": "These thermostats did not get the schedule: {names}."
+    },
+    "range_not_available": {
+      "message": "Comfort and economy can only be set while the thermostat follows its schedule, with the option turned on."
     }
   },
   "services": {
