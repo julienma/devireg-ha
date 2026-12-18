@@ -1,6 +1,7 @@
 # Weekly schedule
 
-Date: 2026-12-18. Status: implemented; 0.1.10.0 pre-release, hardware checks under way. Final release after them.
+Date: 2026-12-18. Status: implemented; checked on hardware with the 0.1.10.0 pre-release (2026-12-18), released in
+0.1.10.1.
 
 ## Goal
 
@@ -168,4 +169,4 @@ go into `ESSAI.md` as a new section.
 - `docs/PROTOCOL.md`: `SCHEDULER_WEEK` / `SCHEDULER_WEEK_2` become "decoded, written, polled"; the
   layout with its length bytes.
 - `services.yaml`, `strings.json` and the translations (English, French).
-- Version 0.1.10.0.
+- Version 0.1.10.0 (pre-release), then 0.1.10.1.
