@@ -1,7 +1,6 @@
 # Weekly schedule
 
-Date: 2026-12-18. Status: approved design, not implemented. Target release: 0.1.10.0 (pre-release
-first, then final release after the hardware checks).
+Date: 2026-12-18. Status: implemented; 0.1.10.0 pre-release, hardware checks under way. Final release after them.
 
 ## Goal
 

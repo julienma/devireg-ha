@@ -343,11 +343,15 @@ The regulated temperature is the floor reading for floor regulation, else the ro
 not metered: as the app is reported to do (not in the references) **[fork]**, it is heater on-time
 (`SYSTEM_RUNTIME_INFO_RELAY_ON_TIME`, seconds) × the installed heater power.
 
-**Weekly schedule** (not used by this fork; from another client, `narolski/devismart`, unverified
-here): up to 5 comfort periods per day, the rest of the day is economy. Each period is 2 bytes (start,
-end): bit 7 always 1 (`00 00` = unused slot), bit 6 = half past, bits 0–4 = hour (0–24).
-`SCHEDULER_WEEK` holds the first 2 periods of each day (7 × 4 bytes), `SCHEDULER_WEEK_2` the other 3
-(7 × 6 bytes), Monday first, each as a byte array.
+**Weekly schedule** (decoded and written by this fork since 0.1.10.0; the layout comes from another
+client, `narolski/devismart`, and upstream `infestdead/devireg-ha`, and matches the house's schedules
+read on 2026-12-18): up to 5 comfort periods per day, the rest of the day is economy. Each period is
+2 bytes (start, end); `00 00` is an unused slot. A time byte has bit 7 set, the hour (0-24) in bits
+0-4 and the quarter hour in bits 5-6 (`00` = :00, `01` = :15, `10` = :30, `11` = :45); `24:00` is
+`0x98`. `SCHEDULER_WEEK` holds the first 2 periods of each day (7 x 4 bytes), `SCHEDULER_WEEK_2` the
+other 3 (7 x 6 bytes), Monday first. Each is a byte array whose first byte is its length: `0x1C` (28)
+then 28 bytes, and `0x2A` (42) then 42 bytes. Times are the thermostat's local time. The thermostat
+does not push a change made in the app, so the fork polls both arrays every 5 minutes.
 
 ## 8. Code table
 
@@ -500,8 +504,8 @@ once at debug).
 | DOMINION_SCHEDULER | 29338 | SCHEDULER_SETPOINT_TEMPORARY | 2 decimal Not sure what this is | decoded (decimal), written | the override (state 8) setpoint; the app writes the comfort setpoint into it, after command 6 |
 | DOMINION_SCHEDULER | 29339 | SCHEDULER_AWAY_ISPLANNED | 1 boolean Vacation period valid or not | decoded (bool), written | true with a cleared period = vacation now; set back to true by the thermostat after a cancelled vacation; stays true after a planned vacation ends by itself |
 | DOMINION_SCHEDULER | 29340 | SCHEDULER_AWAY | 15 Interval Vacation period: start - end | decoded (interval), written | pushed when the app changes it; dates in the thermostat's local time, but the app writes UTC (12:00–20:00 in Paris written 11:00–19:00, and run then); the thermostat fills in the start of an immediate vacation as the day at 00:00, and writes the past period back after it is cancelled; planned from Home Assistant with `devireg.set_vacation` (0.1.9.0; 0.1.9.1 adds the length byte; 0.1.9.2 writes local time) |
-| DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 |  |  |
-| DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 |  |  |
+| DOMINION_SCHEDULER | 29341 | SCHEDULER_WEEK | 29 Weekly schedule, periods 1-2 (array: length 28, then the bytes) | decoded (array), written, polled | times in the thermostat's local time; not pushed when the app changes it (polled every 5 min, 0.1.10.0) |
+| DOMINION_SCHEDULER | 29342 | SCHEDULER_WEEK_2 | 43 Weekly schedule, periods 3-5 (array: length 42, then the bytes) | decoded (array), written, polled | times in the thermostat's local time; not pushed when the app changes it (polled every 5 min, 0.1.10.0) |
 | DOMINION_LOGS | 29376 | LOG_RESET |  |  |  |
 | DOMINION_LOGS | 29377 | LOG_ENERGY_CONSUMPTION_TOTAL | 4 int Time during which the heater was on in the lifetime; in seconds. The same as SYSTEM_RUNTIME_INFO_RELAY_ON_TIME. | decoded (uint32) |  |
 | DOMINION_LOGS | 29378 | LOG_ENERGY_CONSUMPTION_30DAYS | 4 int Time during which the heater was on within last 30 days; in seconds | decoded (uint32) | not pushed: read on request |
