@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+from pathlib import Path
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
@@ -25,13 +28,33 @@ PLATFORMS: list[Platform] = [
 
 type DeviRegConfigEntry = ConfigEntry[DeviRegCoordinator]
 
-# Set up from the UI only; async_setup only registers the actions
+# Set up from the UI only; async_setup only registers the actions and the card
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# The schedule card, served by the integration so one install brings it
+CARD_URL = "/devireg/devireg-schedule-card.js"
+CARD_PATH = Path(__file__).parent / "frontend" / "devireg-schedule-card.js"
+
+
+def _card_hash() -> str:
+    return sha256(CARD_PATH.read_bytes()).hexdigest()[:12]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the actions, shared by every house."""
+    """Register the actions, shared by every house, and the schedule card."""
     async_setup_services(hass)
+    if hass.http is not None:
+        from homeassistant.components.http import StaticPathConfig
+
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(CARD_PATH), cache_headers=False)]
+        )
+        if "frontend" in hass.config.components:
+            from homeassistant.components.frontend import add_extra_js_url
+
+            # A hash of the file, so browsers fetch the card again whenever it changes
+            digest = await hass.async_add_executor_job(_card_hash)
+            add_extra_js_url(hass, f"{CARD_URL}?v={digest}")
     return True
 
 
@@ -56,6 +79,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> b
 
     # Entries are not unloaded on shutdown, so close connections explicitly
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop))
+    # Changing an option (the comfort/economy range) reloads the house
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -63,3 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> b
 async def async_unload_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def _async_reload(hass: HomeAssistant, entry: DeviRegConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)

@@ -15,7 +15,7 @@ import random
 import time
 from typing import Any
 
-from . import dominion
+from . import dominion, schedule
 from .dominion import Code, ControlMode, ControlState
 from .sdg import ConnectionClosed, ConnectionRefused, Grid, SDGError, generate_private_key
 from .sdg.grid import PROTOCOL_DOMINION
@@ -62,7 +62,12 @@ COUNTERS = (
     # changes it without the thermostat pushing it
     Code.SCHEDULER_AWAY,
     Code.SCHEDULER_AWAY_ISPLANNED,
+    # The weekly schedule: the thermostat does not push it when the app changes it
+    Code.SCHEDULER_WEEK,
+    Code.SCHEDULER_WEEK_2,
 )
+SCHEDULE_ARRAYS = (Code.SCHEDULER_WEEK, Code.SCHEDULER_WEEK_2)
+SCHEDULE_SIZES = {Code.SCHEDULER_WEEK: 7 * 4, Code.SCHEDULER_WEEK_2: 7 * 6}
 PING_AFTER = 15
 STALE_AFTER = 30
 # A mode change waits this long at most for the thermostat to report the
@@ -426,6 +431,17 @@ class Thermostat:
     def schedule_period(self) -> str | None:
         """comfort or economy while following the schedule, else None."""
         return STATE_TO_PERIOD.get(self.control_state)
+
+    @property
+    def schedule(self) -> schedule.Week | None:
+        """The weekly comfort periods, once both arrays have been received."""
+        arrays = [self.values.get(code) for code in SCHEDULE_ARRAYS]
+        if any(
+            array is None or len(array) != SCHEDULE_SIZES[code]
+            for code, array in zip(SCHEDULE_ARRAYS, arrays, strict=True)
+        ):
+            return None
+        return schedule.decode_week(*arrays)
 
     def vacation_period(
         self, now: datetime | None = None
@@ -879,6 +895,44 @@ class Thermostat:
             await self._send_and_confirm(out, VACATION_READ_BACK, MODE_NONE, state)
         else:
             await self._send(out, VACATION_READ_BACK)
+
+    async def set_schedule(self, days: schedule.Week) -> None:
+        """Change the days given of the weekly schedule; the others keep their bytes.
+
+        Each day must pass schedule.validate_day. Days left out need the
+        schedule to have been received.
+        """
+        if self.schedule is not None:
+            week_1, week_2 = schedule.replace_days(
+                self.values[Code.SCHEDULER_WEEK], self.values[Code.SCHEDULER_WEEK_2], days
+            )
+        elif all(day in days for day in schedule.DAYS):
+            week_1, week_2 = schedule.encode_week(days)
+        else:
+            raise DeviRegError(f"{self.name} has not sent its schedule yet")
+        # Kept at once: a call made before the read-back answers (an automation
+        # writing Monday then Tuesday) must build on these arrays, else it
+        # would write the old ones back and undo this call's days
+        previous = {code: self.values.get(code) for code in SCHEDULE_ARRAYS}
+        sent = {Code.SCHEDULER_WEEK: week_1, Code.SCHEDULER_WEEK_2: week_2}
+        self.values.update(sent)
+        try:
+            await self._send(
+                dominion.write_array(Code.SCHEDULER_WEEK, week_1)
+                + dominion.write_array(Code.SCHEDULER_WEEK_2, week_2),
+                SCHEDULE_ARRAYS,
+            )
+        except DeviRegError:
+            # Not sent: back to the thermostat's arrays, unless a later call changed them
+            if all(self.values.get(code) == value for code, value in sent.items()):
+                for code, value in previous.items():
+                    if value is None:
+                        self.values.pop(code, None)
+                    else:
+                        self.values[code] = value
+            raise
+        # The read-back answer matches these arrays and so notifies nothing
+        self._house.notify(self)
 
 
 class DeviRegHouse:

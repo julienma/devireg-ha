@@ -40,6 +40,19 @@
       "already_configured": "Cette maison est déjà configurée."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options DEVIreg Smart",
+        "data": {
+          "schedule_range": "Confort et éco sur la carte climat"
+        },
+        "data_description": {
+          "schedule_range": "En programme, la carte climat affiche les températures éco et confort, et les déplacer modifie les consignes du programme pour tous les jours, comme l'app DEVIsmart. Sans l'option, changer la température pose une dérogation jusqu'à la prochaine période, comme l'écran du thermostat. Manuel, dérogation, vacances et pause gardent une seule température."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {
@@ -74,6 +87,21 @@
       }
     },
     "sensor": {
+      "schedule": {
+        "name": "Programme",
+        "state": {
+          "comfort": "Confort",
+          "economy": "Éco"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Semaine"
+          },
+          "next_change": {
+            "name": "Prochain changement"
+          }
+        }
+      },
       "room_temperature": {
         "name": "Température de la pièce"
       },
@@ -205,6 +233,21 @@
     },
     "vacation_not_sent": {
       "message": "Ces thermostats n'ont pas reçu la demande : {names}."
+    },
+    "schedule_needs_target": {
+      "message": "Choisissez les thermostats dont modifier le programme : cette action exige une cible."
+    },
+    "invalid_schedule": {
+      "message": "Ce programme ne peut pas être enregistré : {error}."
+    },
+    "schedule_not_received": {
+      "message": "Le programme de ces thermostats n'a pas encore été reçu, rien n'a été modifié : {names}."
+    },
+    "schedule_not_sent": {
+      "message": "Ces thermostats n'ont pas reçu le programme : {names}."
+    },
+    "range_not_available": {
+      "message": "Le confort et l'éco ne se règlent que quand le thermostat suit son programme, avec l'option activée."
     }
   },
   "services": {
@@ -225,6 +268,16 @@
     "cancel_vacation": {
       "name": "Annuler les vacances",
       "description": "Annule les vacances programmées ou en cours : les thermostats reviennent à leur mode. Sans cible, tous les thermostats DEVIreg."
+    },
+    "set_schedule": {
+      "name": "Modifier le programme",
+      "description": "Modifie les périodes de confort du programme hebdomadaire des thermostats ciblés (une cible est obligatoire). Les jours non donnés restent tels quels ; une liste vide laisse un jour en éco.",
+      "fields": {
+        "schedule": {
+          "name": "Programme",
+          "description": "Jours (mon … sun) avec jusqu'à 5 périodes de confort chacun, [début, fin], au quart d'heure ; 24:00 termine une journée. L'attribut semaine du capteur Programme a ce format."
+        }
+      }
     }
   }
 }

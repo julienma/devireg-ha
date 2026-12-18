@@ -40,6 +40,19 @@
       "already_configured": "This house is already configured."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DEVIreg Smart options",
+        "data": {
+          "schedule_range": "Comfort and economy on the climate card"
+        },
+        "data_description": {
+          "schedule_range": "On the schedule, the climate card shows the economy and comfort temperatures, and moving them changes the schedule's setpoints for every day, like the DEVIsmart app. Without it, changing the temperature sets an override until the next period, like the thermostat's own screen. Manual, override, vacation and pause keep a single temperature."
+        }
+      }
+    }
+  },
   "entity": {
     "climate": {
       "thermostat": {
@@ -74,6 +87,21 @@
       }
     },
     "sensor": {
+      "schedule": {
+        "name": "Schedule",
+        "state": {
+          "comfort": "Comfort",
+          "economy": "Economy"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Week"
+          },
+          "next_change": {
+            "name": "Next change"
+          }
+        }
+      },
       "room_temperature": {
         "name": "Room temperature"
       },
@@ -205,6 +233,21 @@
     },
     "vacation_not_sent": {
       "message": "These thermostats did not get the request: {names}."
+    },
+    "schedule_needs_target": {
+      "message": "Choose the thermostats whose schedule to change: this action needs a target."
+    },
+    "invalid_schedule": {
+      "message": "This schedule cannot be stored: {error}."
+    },
+    "schedule_not_received": {
+      "message": "The schedule of these thermostats has not been received yet, nothing was changed: {names}."
+    },
+    "schedule_not_sent": {
+      "message": "These thermostats did not get the schedule: {names}."
+    },
+    "range_not_available": {
+      "message": "Comfort and economy can only be set while the thermostat follows its schedule, with the option turned on."
     }
   },
   "services": {
@@ -225,6 +268,16 @@
     "cancel_vacation": {
       "name": "Cancel vacation",
       "description": "Cancels the vacation planned or under way: the thermostats return to their mode. Without a target, every DEVIreg thermostat."
+    },
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Changes the comfort periods of the weekly schedule of the targeted thermostats (a target is required). Days left out stay as they are; an empty list leaves a day at economy.",
+      "fields": {
+        "schedule": {
+          "name": "Schedule",
+          "description": "Days (mon … sun) with up to 5 comfort periods each, [start, end], on the quarter hour; 24:00 ends a day. The Schedule sensor's week attribute has this format."
+        }
+      }
     }
   }
 }

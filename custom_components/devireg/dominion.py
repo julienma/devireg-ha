@@ -65,6 +65,9 @@ class Code(IntEnum):
     SCHEDULER_SETPOINT_TEMPORARY = 29338
     SCHEDULER_AWAY_ISPLANNED = 29339
     SCHEDULER_AWAY = 29340
+    # Weekly schedule: comfort periods 1-2, then 3-5, of each day (see schedule.py)
+    SCHEDULER_WEEK = 29341
+    SCHEDULER_WEEK_2 = 29342
     LOG_ENERGY_CONSUMPTION_TOTAL = 29377
     LOG_ENERGY_CONSUMPTION_30DAYS = 29378
     LOG_ENERGY_CONSUMPTION_7DAYS = 29379
@@ -148,6 +151,8 @@ DATETIME = "datetime"
 INTERVAL = "interval"
 DATE_SIZE = 7
 PERIOD_SIZE = 2 * DATE_SIZE
+# An array: its length, then that many bytes (the weekly schedule)
+ARRAY = "array"
 # NVM_SCHEDULER_MODE, 4 bytes, observed (no other client decodes it): base mode
 # (0 schedule, 1 manual), state, previous state, unknown (always 1 so far).
 # Written on thermostat start, off and pause on/off, and pushed then and on
@@ -203,6 +208,8 @@ CODE_INFO: dict[Code, tuple[MsgClass, str]] = {
     Code.SCHEDULER_SETPOINT_TEMPORARY: (MsgClass.DOMINION_SCHEDULER, DECIMAL),
     Code.SCHEDULER_AWAY_ISPLANNED: (MsgClass.DOMINION_SCHEDULER, BOOL),
     Code.SCHEDULER_AWAY: (MsgClass.DOMINION_SCHEDULER, INTERVAL),
+    Code.SCHEDULER_WEEK: (MsgClass.DOMINION_SCHEDULER, ARRAY),
+    Code.SCHEDULER_WEEK_2: (MsgClass.DOMINION_SCHEDULER, ARRAY),
     Code.LOG_ENERGY_CONSUMPTION_TOTAL: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_30DAYS: (MsgClass.DOMINION_LOGS, UINT),
     Code.LOG_ENERGY_CONSUMPTION_7DAYS: (MsgClass.DOMINION_LOGS, UINT),
@@ -275,6 +282,11 @@ def decode_value(kind: str, payload: bytes) -> Any:
         if len(payload) != 1 + PERIOD_SIZE or payload[0] != PERIOD_SIZE:
             raise ValueError("Unexpected vacation period layout")
         return _decode_date(payload[1 : 1 + DATE_SIZE]), _decode_date(payload[1 + DATE_SIZE :])
+    if kind == ARRAY:
+        # Another length would be read misaligned
+        if not payload or payload[0] != len(payload) - 1:
+            raise ValueError("Unexpected array layout")
+        return bytes(payload[1:])
     if kind == WIZARD:
         # Installer setup, sent as an array: length byte, then sensor type,
         # regulation type, flooring type, room type, output power.
@@ -336,6 +348,11 @@ def write_bool(code: Code, value: bool) -> bytes:
 
 def write_byte(code: Code, value: int) -> bytes:
     return write(code, bytes([value & 0xFF]))
+
+
+def write_array(code: Code, data: bytes) -> bytes:
+    """Set an array value: its length, then its bytes, as the thermostat sends it."""
+    return write(code, bytes([len(data)]) + data)
 
 
 def encode_date(value: datetime | None) -> bytes:

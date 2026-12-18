@@ -22,7 +22,11 @@ from .test_protocol import _packet
 
 @asynccontextmanager
 async def house_with(
-    hass: HomeAssistant, state: ControlState, extra: bytes = b"", other_rooms: int = 0
+    hass: HomeAssistant,
+    state: ControlState,
+    extra: bytes = b"",
+    other_rooms: int = 0,
+    options: dict | None = None,
 ):
     """Set up the integration with one fake thermostat in the given state.
 
@@ -45,6 +49,7 @@ async def house_with(
             "rooms": [{"peer_id": fake.peer_id, "name": "Bathroom"}]
             + [{"peer_id": f"{i:02x}" * 32, "name": f"Room {i}"} for i in range(other_rooms)],
         },
+        options=options or {},
     )
     entry.add_to_hass(hass)
     with patch("custom_components.devireg.sdg.grid.DANFOSS_SERVERS", servers):

@@ -1,7 +1,7 @@
 # Weekly schedule
 
-Date: 2026-12-18. Status: approved design, not implemented. Target release: 0.1.10.0 (pre-release
-first, then final release after the hardware checks).
+Date: 2026-12-18. Status: implemented; checked on hardware with the 0.1.10.0 pre-release (2026-12-18), released in
+0.1.10.1.
 
 ## Goal
 
@@ -25,7 +25,10 @@ Take upstream's self-contained parts nearly as they are, so later syncs stay eas
 `custom_components/devireg/schedule.py` (codec and time arithmetic, no Home Assistant code) and
 `frontend/devireg-schedule-card.js` (plus a French translation, see below). Rewrite the glue in this
 fork's style: `api.py`, the sensor, the action, the option and the climate range, with translated
-errors and this fork's tests. Each commit names the upstream commits it ports (`ca84c5e`,
+errors and this fork's tests. The code review then changed `schedule.py` in two places, worth offering upstream:
+`next_change` takes each day's edges in time order (the thermostat's order need not be
+chronological), and `replace_days` re-encodes only the days given, so writing one day keeps the
+other days' bytes (decoding drops bytes it cannot read). Each commit names the upstream commits it ports (`ca84c5e`,
 `f39154b` for zones, `3eff222` for the range, `1af6f9a` for the README).
 
 ## What is known about the schedule
@@ -76,8 +79,9 @@ One per thermostat, `sensor.<room>_schedule` (translation key `schedule`), enum 
 - **Target required**: entities, devices or areas; only DEVIreg climate entities in it are used.
   Unlike the vacation actions, no target is refused: rewriting the whole house's schedule by
   accident must not be possible (`entity_id: all` is accepted: it is a choice). Any DEVIreg entity
-  of a thermostat selects it (the card targets the Schedule sensors), so the target resolution
-  shared with the vacation actions matches a thermostat by any of its entities.
+  of a thermostat named in the target selects it (the card targets the Schedule sensors); through
+  a device, an area, a floor or a label only the climate entity counts, so a sensor moved to
+  another area does not bring its thermostat into that area. The vacation actions share this.
 - **Field `schedule`**: `{day: [[start, end], ...]}`, days as `mon`…`sun` (full English names
   accepted, as upstream). Days left out keep their periods; an empty list clears a day.
 - **Checks, before anything is sent** (translated `ServiceValidationError`, English and French): at
@@ -165,4 +169,4 @@ go into `ESSAI.md` as a new section.
 - `docs/PROTOCOL.md`: `SCHEDULER_WEEK` / `SCHEDULER_WEEK_2` become "decoded, written, polled"; the
   layout with its length bytes.
 - `services.yaml`, `strings.json` and the translations (English, French).
-- Version 0.1.10.0.
+- Version 0.1.10.0 (pre-release), then 0.1.10.1.

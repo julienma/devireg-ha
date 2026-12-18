@@ -115,6 +115,7 @@ the app.
   a script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
   the mode first.
 - Planned vacations: see [Dated vacations](#dated-vacations).
+- Weekly schedule: see [Weekly schedule](#weekly-schedule).
 
 ## Dated vacations
 
@@ -166,6 +167,89 @@ actions:
         {{ ((states('input_datetime.arrival') | as_datetime | as_local)
             - timedelta(hours=states('input_number.heating_lead_hours') | float)).isoformat() }}
 ```
+
+## Weekly schedule
+
+Each thermostat's weekly schedule can be read and changed from Home Assistant: comfort periods, up to
+5 a day. The rest of the day is economy. The schedule codec and the card come from upstream
+([infestdead/devireg-ha](https://github.com/infestdead/devireg-ha)).
+
+**Schedule sensor.** `sensor.<room>_schedule` ("Programme" in French). Its state is `comfort` or
+`economy`, as the weekly schedule says now. It is the schedule, not what the thermostat does: during
+an override, a vacation or a pause it still follows the schedule. The climate entity's
+`schedule_period` attribute is what the thermostat really runs. Attributes:
+
+- `next_change`: when the schedule next switches between comfort and economy (empty if the week has
+  no period).
+- `schedule`: the whole week, in the format of `devireg.set_schedule`, so an automation can save it
+  and write it back.
+
+The sensor is unavailable until the schedule has been received. The thermostat does not report a
+change made in the app, so the integration reads the schedule every 5 minutes: a change made in the
+app shows within 5 minutes.
+
+**`devireg.set_schedule`.** Writes the schedule of the thermostats in the target:
+
+```yaml
+action: devireg.set_schedule
+target:
+  entity_id: climate.bathroom
+data:
+  schedule:
+    mon: [["06:00", "08:30"], ["17:00", "22:00"]]
+    sat: []
+```
+
+- A target is required, unlike the vacation actions: rewriting the whole house by accident must not be
+  possible. `entity_id: all` is accepted. Any DEVIreg entity of a thermostat, named in the target,
+  selects it (the card targets the Schedule sensors); through a device, an area, a floor or a label,
+  only its climate entity counts.
+- Days are `mon` to `sun` (full English names also work). Days left out keep their periods; an empty
+  list clears a day.
+- A period is `["06:00", "08:30"]` or `{start: "06:00", end: "08:30"}`. At most 5 periods a day,
+  times on the quarter hour, start before end, no overlap. `24:00` is allowed as an end.
+- Nothing is written if a thermostat's schedule is not known yet, because the days left out come from
+  it. The error names those thermostats. Errors are translated.
+- If some thermostats cannot get it, the error names them, and the others still get it.
+
+**Schedule card.** Loaded automatically: there is no resource to add.
+
+```yaml
+type: custom:devireg-schedule-card
+entity: sensor.bathroom_schedule
+title: Bathroom
+```
+
+For thermostats that share a schedule (a zone in the app), give a list:
+
+```yaml
+type: custom:devireg-schedule-card
+entities:
+  - sensor.entree_schedule
+  - sensor.couloir_schedule
+```
+
+The card shows the first one's week, notes the thermostats that differ, and Save writes all of them.
+List every thermostat of the zone: each thermostat keeps its own schedule, and the DEVIsmart app shows
+a single one for the whole zone, so a thermostat left out would drift from the others with nothing in
+the app to show it.
+`title` is optional. The card is in English or French, after Home Assistant's language.
+
+**Comfort and economy as a range.** Off by default. Turn it on in Settings, Devices & services,
+DEVIreg Smart, Configure (changing it reloads the house). When the thermostat follows its schedule
+with no override, the climate card then shows two handles: economy and comfort. In every other case
+(manual, override, vacation, pause, Off) it shows the single setpoint as before. Home Assistant draws
+the range for heating and cooling: economy, the low handle, is orange (heat below it) and comfort,
+the high one, is blue (cool above it). The integration cannot change these colours; HomeKit likewise
+calls them heating and cooling thresholds. After turning the option on or off, reload the HomeKit Bridge
+integration (or restart Home Assistant): HomeKit Bridge does not rebuild an accessory whose features
+change across a reload, and would keep showing a single, stale setpoint.
+
+This changes what the handles do. Moving them changes the schedule's setpoints for every day, like the
+main screen of the DEVIsmart app, instead of an override until the next period (HomeKit and Siri
+change them too). To get warm now without touching the schedule, use preset *Comfort until the next
+period* (`home`), or the thermostat's own screen. `climate.set_temperature` with `temperature` still
+sets an override. Outside schedule mode, the handles are refused.
 
 ## Development
 

@@ -1,6 +1,7 @@
 {
   "domain": "devireg",
   "name": "DEVIreg Smart",
+  "after_dependencies": ["frontend", "http"],
   "categories": ["climate.thermostats_heating"],
   "codeowners": ["@julienma"],
   "config_flow": true,
@@ -9,5 +10,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/julienma/devireg-ha/issues",
   "requirements": ["PyNaCl>=1.5.0"],
-  "version": "0.1.9.4"
+  "version": "0.1.10.1"
 }

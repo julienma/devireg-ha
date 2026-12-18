@@ -7,7 +7,8 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 import voluptuous as vol
 
@@ -20,6 +21,7 @@ from .const import (
     CONF_PEER_ID,
     CONF_PRIVATE_KEY,
     CONF_ROOMS,
+    CONF_SCHEDULE_RANGE,
     CONF_USER_NAME,
     DOMAIN,
 )
@@ -90,6 +92,11 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
         # One key for every attempt in this flow, so the app sees the same
         # client when the user tries again with a fresh code
         self._private_key = generate_private_key()
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> DeviRegOptionsFlow:
+        return DeviRegOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -169,4 +176,17 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_HOUSE_NAME: house_name,
                 CONF_ROOMS: [{CONF_PEER_ID: room.peer_id, CONF_NAME: room.name} for room in rooms],
             },
+        )
+
+
+class DeviRegOptionsFlow(OptionsFlow):
+    """Options of a house."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        current = self.config_entry.options.get(CONF_SCHEDULE_RANGE, False)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({vol.Optional(CONF_SCHEDULE_RANGE, default=current): bool}),
         )
