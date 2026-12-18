@@ -896,9 +896,20 @@ class Thermostat:
         else:
             await self._send(out, VACATION_READ_BACK)
 
-    async def set_schedule(self, week: schedule.Week) -> None:
-        """Replace the weekly schedule; each day must pass schedule.validate_day."""
-        week_1, week_2 = schedule.encode_week(week)
+    async def set_schedule(self, days: schedule.Week) -> None:
+        """Change the days given of the weekly schedule; the others keep their bytes.
+
+        Each day must pass schedule.validate_day. Days left out need the
+        schedule to have been received.
+        """
+        if self.schedule is not None:
+            week_1, week_2 = schedule.replace_days(
+                self.values[Code.SCHEDULER_WEEK], self.values[Code.SCHEDULER_WEEK_2], days
+            )
+        elif all(day in days for day in schedule.DAYS):
+            week_1, week_2 = schedule.encode_week(days)
+        else:
+            raise DeviRegError(f"{self.name} has not sent its schedule yet")
         await self._send(
             dominion.write_array(Code.SCHEDULER_WEEK, week_1)
             + dominion.write_array(Code.SCHEDULER_WEEK_2, week_2),

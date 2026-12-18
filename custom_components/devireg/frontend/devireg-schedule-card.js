@@ -121,6 +121,20 @@ class DeviRegScheduleCard extends HTMLElement {
     if (changed && !this._editing) this._render();
   }
 
+  // The "now" marker and today's row move with the clock, not only with the sensor
+  connectedCallback() {
+    clearInterval(this._clock);
+    this._clock = setInterval(() => {
+      if (!this._editing) this._render();
+    }, 60000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._clock);
+    this._clock = null;
+    this._stopHold();
+  }
+
   getCardSize() {
     return this._editing ? 9 : 5;
   }

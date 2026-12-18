@@ -227,10 +227,18 @@ class DeviRegClimate(DeviRegEntity, ClimateEntity):
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key="range_not_available"
                 )
+            writes = []
             if high is not None:
-                await self._call(self.thermostat.set_value(Code.SCHEDULER_SETPOINT_COMFORT, high))
+                writes.append((Code.SCHEDULER_SETPOINT_COMFORT, high))
             if low is not None:
-                await self._call(self.thermostat.set_value(Code.SCHEDULER_SETPOINT_ECONOMY, low))
+                writes.append((Code.SCHEDULER_SETPOINT_ECONOMY, low))
+            # Economy first when comfort goes below the current economy, so
+            # economy never ends up above comfort between the two writes
+            economy = self.thermostat.get(Code.SCHEDULER_SETPOINT_ECONOMY)
+            if high is not None and economy is not None and high < economy:
+                writes.reverse()
+            for code, value in writes:
+                await self._call(self.thermostat.set_value(code, value))
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self._call(self.thermostat.set_mode(HVAC_TO_MODE[hvac_mode]))

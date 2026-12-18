@@ -124,6 +124,9 @@ def parse_schedule(data: dict[str, Any]) -> dict[str, list[tuple[int, int]]]:
         day = _DAY_NAMES.get(str(name).strip().lower())
         if day is None:
             raise ValueError(f"Unknown day '{name}'")
+        if day in days:
+            # "mon" and "monday" together: one would silently replace the other
+            raise ValueError(f"{day} is given twice")
         days[day] = _parse_periods(day, value)
     return days
 
@@ -149,13 +152,9 @@ async def _set_schedule(call: ServiceCall) -> None:
             translation_key="schedule_not_received",
             translation_placeholders={"names": ", ".join(missing)},
         )
+    # Only the days given are re-encoded: the others keep the thermostat's bytes
     await _run(
-        thermostats,
-        [],
-        lambda thermostat: thermostat.set_schedule(
-            {day: days.get(day, thermostat.schedule[day]) for day in schedule.DAYS}
-        ),
-        "schedule_not_sent",
+        thermostats, [], lambda thermostat: thermostat.set_schedule(days), "schedule_not_sent"
     )
 
 
@@ -217,7 +216,7 @@ async def _run(
             failed.append(thermostat.name)
         elif isinstance(result, Exception):
             # One thermostat's bug must not hide the outcome of the others
-            _LOGGER.error("Vacation request failed for %s", thermostat.name, exc_info=result)
+            _LOGGER.error("Request failed for %s", thermostat.name, exc_info=result)
             failed.append(thermostat.name)
         elif isinstance(result, BaseException):
             raise result

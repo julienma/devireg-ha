@@ -28,7 +28,7 @@ PLATFORMS: list[Platform] = [
 
 type DeviRegConfigEntry = ConfigEntry[DeviRegCoordinator]
 
-# Set up from the UI only; async_setup only registers the actions
+# Set up from the UI only; async_setup only registers the actions and the card
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # The schedule card, served by the integration so one install brings it

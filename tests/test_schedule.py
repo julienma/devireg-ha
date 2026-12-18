@@ -119,6 +119,23 @@ def test_an_empty_week_never_changes() -> None:
     assert schedule.next_change(empty, datetime(2026, 12, 17, 10, 0, tzinfo=PARIS)) is None
 
 
+def test_next_change_takes_the_earliest_period_whatever_the_order() -> None:
+    # Thursday 05:00, periods stored evening first: the morning one is next
+    week = {"thu": [(17 * 60, 22 * 60), (6 * 60, 8 * 60)]}
+    when = datetime(2026, 12, 17, 5, 0, tzinfo=PARIS)
+    assert schedule.next_change(week, when) == datetime(2026, 12, 17, 6, 0, tzinfo=PARIS)
+
+
+def test_writing_one_day_keeps_the_other_days_bytes() -> None:
+    # Tuesday holds a byte the codec cannot read: it must survive a write of Monday
+    week_1 = bytearray(ENTREE_WEEK_1)
+    week_1[4] = 0x7F
+    new_1, new_2 = schedule.replace_days(bytes(week_1), EMPTY_WEEK_2, {"mon": [(360, 480)]})
+    assert new_1[4:] == bytes(week_1[4:])
+    assert new_1[:4] == schedule.encode_day([(360, 480)])[:4]
+    assert new_2 == EMPTY_WEEK_2
+
+
 def test_next_change_keeps_the_wall_clock_over_daylight_saving() -> None:
     # Saturday 2027-03-27 23:00, the night clocks go forward: Sunday's 07:00 stays 07:00
     when = datetime(2027, 3, 27, 23, 0, tzinfo=PARIS)

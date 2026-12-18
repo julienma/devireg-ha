@@ -64,18 +64,32 @@ def decode_week(week_1: bytes, week_2: bytes) -> Week:
     return week
 
 
+def encode_day(periods: list[tuple[int, int]]) -> bytes:
+    """One day's periods to its 10 bytes (4 in the first array, 6 in the second)."""
+    raw = bytearray()
+    for start, end in sorted(periods):
+        raw += bytes([encode_time(start), encode_time(end)])
+    return bytes(raw) + bytes(2 * PERIODS_PER_DAY - len(raw))
+
+
 def encode_week(week: Week) -> tuple[bytes, bytes]:
     """{day: periods} to the two arrays. The week must be valid."""
-    week_1 = bytearray()
-    week_2 = bytearray()
-    for day in DAYS:
-        raw = bytearray()
-        for start, end in sorted(week.get(day, [])):
-            raw += bytes([encode_time(start), encode_time(end)])
-        raw += bytes(2 * PERIODS_PER_DAY - len(raw))
-        week_1 += raw[:4]
-        week_2 += raw[4:]
-    return bytes(week_1), bytes(week_2)
+    return replace_days(bytes(WEEK_1_SIZE), bytes(WEEK_2_SIZE), week)
+
+
+def replace_days(week_1: bytes, week_2: bytes, days: Week) -> tuple[bytes, bytes]:
+    """Both arrays with the days given re-encoded; the other days keep their bytes.
+
+    Decoding drops bytes it cannot read, so days not given are not re-encoded:
+    writing one day must not lose another day's periods.
+    """
+    new_1, new_2 = bytearray(week_1), bytearray(week_2)
+    for index, day in enumerate(DAYS):
+        if day in days:
+            raw = encode_day(days[day])
+            new_1[index * 4 : index * 4 + 4] = raw[:4]
+            new_2[index * 6 : index * 6 + 6] = raw[4:]
+    return bytes(new_1), bytes(new_2)
 
 
 def parse_time(text: str) -> int:
@@ -131,9 +145,12 @@ def next_change(week: Week, when: datetime) -> datetime | None:
     midnight = when.replace(hour=0, minute=0, second=0, microsecond=0)
     for offset in range(8):
         day_start = midnight + timedelta(days=offset)
-        for start, end in week.get(DAYS[day_start.weekday()], []):
-            for edge in (start, end):
-                moment = day_start + timedelta(minutes=edge)
-                if moment > when and in_comfort(week, moment) != now_comfort:
-                    return moment
+        # Earliest edge first: the thermostat's order need not be chronological
+        edges = sorted(
+            edge for period in week.get(DAYS[day_start.weekday()], []) for edge in period
+        )
+        for edge in edges:
+            moment = day_start + timedelta(minutes=edge)
+            if moment > when and in_comfort(week, moment) != now_comfort:
+                return moment
     return None
