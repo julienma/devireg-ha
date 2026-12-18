@@ -78,8 +78,9 @@ One per thermostat, `sensor.<room>_schedule` (translation key `schedule`), enum 
 - **Target required**: entities, devices or areas; only DEVIreg climate entities in it are used.
   Unlike the vacation actions, no target is refused: rewriting the whole house's schedule by
   accident must not be possible (`entity_id: all` is accepted: it is a choice). Any DEVIreg entity
-  of a thermostat selects it (the card targets the Schedule sensors), so the target resolution
-  shared with the vacation actions matches a thermostat by any of its entities.
+  of a thermostat named in the target selects it (the card targets the Schedule sensors); through
+  a device, an area, a floor or a label only the climate entity counts, so a sensor moved to
+  another area does not bring its thermostat into that area. The vacation actions share this.
 - **Field `schedule`**: `{day: [[start, end], ...]}`, days as `mon`…`sun` (full English names
   accepted, as upstream). Days left out keep their periods; an empty list clears a day.
 - **Checks, before anything is sent** (translated `ServiceValidationError`, English and French): at

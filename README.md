@@ -201,8 +201,9 @@ data:
 ```
 
 - A target is required, unlike the vacation actions: rewriting the whole house by accident must not be
-  possible. `entity_id: all` is accepted. Any DEVIreg entity of a thermostat selects it (the card
-  targets the Schedule sensors).
+  possible. `entity_id: all` is accepted. Any DEVIreg entity of a thermostat, named in the target,
+  selects it (the card targets the Schedule sensors); through a device, an area, a floor or a label,
+  only its climate entity counts.
 - Days are `mon` to `sun` (full English names also work). Days left out keep their periods; an empty
   list clears a day.
 - A period is `["06:00", "08:30"]` or `{start: "06:00", end: "08:30"}`. At most 5 periods a day,

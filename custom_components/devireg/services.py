@@ -13,6 +13,7 @@ import inspect
 import logging
 from typing import Any
 
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_AREA_ID,
@@ -159,7 +160,12 @@ async def _set_schedule(call: ServiceCall) -> None:
 
 
 async def _targets(call: ServiceCall) -> tuple[list[Thermostat], list[str]]:
-    """The DEVIreg thermostats in the call's target (all of them without one), by any of their entities.
+    """The DEVIreg thermostats in the call's target (all of them without one).
+
+    An entity named in the target selects its thermostat whatever entity it
+    is: the schedule card targets the Schedule sensors. Through a device, an
+    area, a floor or a label, only the climate entity counts, so that a sensor
+    moved to another area does not bring its thermostat into that area.
 
     Also the names of those targeted whose house is not loaded (setup failed
     or retrying): they cannot get the request, and must not be skipped
@@ -167,31 +173,42 @@ async def _targets(call: ServiceCall) -> tuple[list[Thermostat], list[str]]:
     """
     hass = call.hass
     registry = er.async_get(hass)
-    found: list[tuple[set[str], Thermostat | str]] = []
+    # Each thermostat: its entities, its climate entity, itself (or its name)
+    found: list[tuple[set[str], str | None, Thermostat | str]] = []
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.disabled_by is not None:
             continue
         house = entry.runtime_data.house if entry.state is ConfigEntryState.LOADED else None
-        # Any entity of a thermostat selects it: the schedule card targets
-        # the Schedule sensors (unique IDs are "<peer_id>_<key>")
+        # Unique IDs are "<peer_id>_<key>"
         entities: dict[str, set[str]] = {}
+        climates: dict[str, str] = {}
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
-            entities.setdefault(entity.unique_id.split("_", 1)[0], set()).add(entity.entity_id)
+            peer_id = entity.unique_id.split("_", 1)[0]
+            entities.setdefault(peer_id, set()).add(entity.entity_id)
+            if entity.domain == CLIMATE_DOMAIN:
+                climates[peer_id] = entity.entity_id
         for room in entry.data[CONF_ROOMS]:
             peer_id = room[CONF_PEER_ID]
             thermostat = house.thermostats.get(peer_id) if house else None
-            found.append((entities.get(peer_id, set()), thermostat or room[CONF_NAME]))
+            found.append(
+                (entities.get(peer_id, set()), climates.get(peer_id), thermostat or room[CONF_NAME])
+            )
     # By presence, not truthiness: an empty target selects nothing, not the house
     if any(key in call.data for key in TARGET_FIELDS) and (
         call.data.get(ATTR_ENTITY_ID) != ENTITY_MATCH_ALL
     ):
+        named = set(call.data.get(ATTR_ENTITY_ID) or ())
         selected = await _referenced_entity_ids(call)
-        found = [(ids, target) for ids, target in found if ids & selected]
+        found = [
+            (ids, climate, target)
+            for ids, climate, target in found
+            if ids & named or climate in selected
+        ]
     if not found:
         raise _refused("no_thermostat_targeted")
     return (
-        [target for _ids, target in found if isinstance(target, Thermostat)],
-        [target for _ids, target in found if isinstance(target, str)],
+        [target for *_ids, target in found if isinstance(target, Thermostat)],
+        [target for *_ids, target in found if isinstance(target, str)],
     )
 
 

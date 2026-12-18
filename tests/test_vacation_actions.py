@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -262,3 +262,34 @@ async def test_an_unexpected_error_does_not_hide_the_others(
             await _call(hass, "set_vacation", {"start": start, "end": end})
         assert error.value.translation_placeholders == {"names": "Room 0"}
         assert await fake.message_starting_with(_planned(start, end))
+
+
+async def _area_with(hass: HomeAssistant, entity_id: str) -> str:
+    area = ar.async_get(hass).async_create("Living room")
+    er.async_get(hass).async_update_entity(entity_id, area_id=area.id)
+    return area.id
+
+
+async def test_an_area_reaches_the_thermostat_whose_device_is_in_it(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    start, end = _soon(days=1), _soon(days=8)
+    async with house_with(hass, ControlState.AT_HOME, other_rooms=1) as fake:
+        area_id = ar.async_get(hass).async_create("Bathroom area").id
+        device_id = er.async_get(hass).async_get("climate.bathroom").device_id
+        dr.async_get(hass).async_update_device(device_id, area_id=area_id)
+        # Room 0 is never reachable: no error means it was not targeted
+        await _call(hass, "set_vacation", {"area_id": area_id, "start": start, "end": end})
+        assert await fake.message_starting_with(_planned(start, end))
+
+
+async def test_a_sensor_moved_to_an_area_does_not_bring_its_thermostat(
+    hass: HomeAssistant, socket_enabled
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        area_id = await _area_with(hass, "sensor.bathroom_schedule")
+        with pytest.raises(ServiceValidationError) as error:
+            await _call(hass, "set_vacation", {"area_id": area_id, "end": _soon(days=8)})
+        assert error.value.translation_key == "no_thermostat_targeted"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
