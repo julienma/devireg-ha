@@ -74,6 +74,21 @@
       }
     },
     "sensor": {
+      "schedule": {
+        "name": "Schedule",
+        "state": {
+          "comfort": "Comfort",
+          "economy": "Economy"
+        },
+        "state_attributes": {
+          "schedule": {
+            "name": "Week"
+          },
+          "next_change": {
+            "name": "Next change"
+          }
+        }
+      },
       "room_temperature": {
         "name": "Room temperature"
       },

@@ -6,14 +6,17 @@ import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.devireg import api, dominion, schedule
 from custom_components.devireg.api import DeviRegHouse, Room
-from custom_components.devireg.dominion import Code
+from custom_components.devireg.dominion import Code, ControlState
 from custom_components.devireg.sdg import generate_private_key
 
 from .fake_sdg import FakeGrid, FakeThermostat
+from .test_climate import house_with
 from .test_protocol import _packet
 
 # Read from the house on 2026-12-18 (the arrays without their length byte)
@@ -174,3 +177,21 @@ async def test_set_schedule_writes_both_arrays_then_reads_them_back(socket_enabl
     finally:
         await house.stop()
         await grid.stop()
+
+
+async def test_the_schedule_sensor_shows_the_week(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)):
+        async with asyncio.timeout(5):
+            while (s := hass.states.get("sensor.bathroom_schedule")) is None or s.state == "unavailable":
+                await hass.async_block_till_done()
+                await asyncio.sleep(0.02)
+        expected = "comfort" if schedule.in_comfort(_entree(), dt_util.now()) else "economy"
+        assert s.state == expected
+        assert s.attributes["schedule"]["mon"] == [["04:30", "08:00"], ["16:30", "23:00"]]
+        assert s.attributes["next_change"] == schedule.next_change(_entree(), dt_util.now()).isoformat()
+
+
+async def test_the_schedule_sensor_waits_for_the_schedule(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME):
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.bathroom_schedule").state == "unavailable"
