@@ -230,6 +230,9 @@ entities:
 ```
 
 The card shows the first one's week, notes the thermostats that differ, and Save writes all of them.
+List every thermostat of the zone: each thermostat keeps its own schedule, and the DEVIsmart app shows
+a single one for the whole zone, so a thermostat left out would drift from the others with nothing in
+the app to show it.
 `title` is optional. The card is in English or French, after Home Assistant's language.
 
 **Comfort and economy as a range.** Off by default. Turn it on in Settings, Devices & services,
