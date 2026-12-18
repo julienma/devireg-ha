@@ -265,7 +265,7 @@ class DeviRegScheduleCard extends HTMLElement {
     const stepper = (i, k, label) => `
           <div class="stepper" role="group" aria-label="${label}">
             <button class="step" data-step="-1" data-i="${i}" data-k="${k}" aria-label="${this._t("earlier", { label })}">−</button>
-            <span class="time" data-time="${i}-${k}" aria-live="polite">${periods[i][k]}</span>
+            <select class="time" data-time="${i}-${k}" aria-label="${label}">${this._options(i, k)}</select>
             <button class="step" data-step="1" data-i="${i}" data-k="${k}" aria-label="${this._t("later", { label })}">+</button>
           </div>`;
     const list = periods.map((_, i) => `
@@ -294,28 +294,41 @@ class DeviRegScheduleCard extends HTMLElement {
       </div>`;
   }
 
-  // How far a time may move: start stays after the previous period and
-  // before its own end, end stays after its start and before the next period.
+  // How far a time may move: only the neighbouring periods bound it, as
+  // moving a start past its end pushes the end along, and the other way round
   _limits(i, k) {
     const periods = this._editing.periods;
-    const [start, end] = periods[i].map(toMinutes);
-    if (k === 0) {
-      const previousEnd = i > 0 ? toMinutes(periods[i - 1][1]) : 0;
-      return [previousEnd, Math.min(end - STEP, 1440 - STEP)];
-    }
+    const previousEnd = i > 0 ? toMinutes(periods[i - 1][1]) : 0;
     const nextStart = i < periods.length - 1 ? toMinutes(periods[i + 1][0]) : 1440;
-    return [Math.max(start + STEP, STEP), nextStart];
+    return k === 0 ? [previousEnd, nextStart - STEP] : [previousEnd + STEP, nextStart];
   }
 
-  _step(i, k, direction) {
-    const periods = this._editing.periods;
+  // The quarter hours a time may take, for its list
+  _options(i, k) {
     const [low, high] = this._limits(i, k);
-    const value = toMinutes(periods[i][k]) + direction * STEP;
-    if (value < low || value > high) return false;
-    periods[i][k] = toText(value);
+    const current = toMinutes(this._editing.periods[i][k]);
+    let html = "";
+    for (let value = low; value <= high; value += STEP) {
+      html += `<option value="${toText(value)}"${value === current ? " selected" : ""}>${toText(value)}</option>`;
+    }
+    return html;
+  }
+
+  _set(i, k, value) {
+    const [low, high] = this._limits(i, k);
+    if (Number.isNaN(value) || value < low || value > high) return false;
+    const period = this._editing.periods[i];
+    period[k] = toText(value);
+    // Keep at least a quarter hour between start and end
+    if (k === 0 && toMinutes(period[1]) < value + STEP) period[1] = toText(value + STEP);
+    if (k === 1 && toMinutes(period[0]) > value - STEP) period[0] = toText(value - STEP);
     this._error = "";
     this._refreshSteppers();
     return true;
+  }
+
+  _step(i, k, direction) {
+    return this._set(i, k, toMinutes(this._editing.periods[i][k]) + direction * STEP);
   }
 
   // Update the times and buttons in place, so a held button keeps working
@@ -325,8 +338,11 @@ class DeviRegScheduleCard extends HTMLElement {
       [0, 1].forEach((k) => {
         const [low, high] = this._limits(i, k);
         const value = toMinutes(period[k]);
-        const text = root.querySelector(`[data-time="${i}-${k}"]`);
-        if (text) text.textContent = period[k];
+        const list = root.querySelector(`[data-time="${i}-${k}"]`);
+        if (list) {
+          list.innerHTML = this._options(i, k);
+          list.value = period[k];
+        }
         const minus = root.querySelector(`[data-step="-1"][data-i="${i}"][data-k="${k}"]`);
         const plus = root.querySelector(`[data-step="1"][data-i="${i}"][data-k="${k}"]`);
         if (minus) minus.disabled = value - STEP < low;
@@ -396,6 +412,10 @@ class DeviRegScheduleCard extends HTMLElement {
         if (event.detail === 0) this._step(i, k, direction);
       });
       button.addEventListener("contextmenu", (event) => event.preventDefault());
+    });
+    root.querySelectorAll("select[data-time]").forEach((list) => {
+      const [i, k] = list.dataset.time.split("-").map(Number);
+      list.addEventListener("change", () => this._set(i, k, toMinutes(list.value)));
     });
     this._refreshSteppers();
     root.querySelectorAll("[data-remove]").forEach((button) =>
@@ -492,7 +512,8 @@ const STYLE = `
   .step { width: 40px; height: 40px; flex: none; border: 0; background: var(--secondary-background-color, #eee); color: var(--primary-text-color); font-size: 1.3em; line-height: 1; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   .step:disabled { opacity: 0.35; cursor: default; }
   .step:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .time { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; padding: 0 2px; }
+  .time { min-width: 4em; height: 40px; border: 0; background: none; color: var(--primary-text-color); font: inherit; text-align: center; text-align-last: center; font-variant-numeric: tabular-nums; padding: 0 4px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  .time:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   .dash { color: var(--secondary-text-color); }
   .copies { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .copy { display: flex; align-items: center; gap: 4px; font-size: 0.9em; }
