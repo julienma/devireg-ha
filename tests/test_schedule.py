@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
-from custom_components.devireg import dominion
+from custom_components.devireg import dominion, schedule
 from custom_components.devireg.dominion import Code
 
 from .test_protocol import _packet
@@ -14,6 +17,7 @@ ENTREE_WEEK_1 = bytes.fromhex("c488d097c488d097c4c8d097c488d097c488d097879700008
 SDB_WEEK_1 = bytes.fromhex("c688d1d5" * 5 + "878ad1d5" * 2)
 EMPTY_WEEK_1 = bytes(28)
 EMPTY_WEEK_2 = bytes(42)
+PARIS = ZoneInfo("Europe/Paris")
 
 
 def _week_packets(week_1: bytes, week_2: bytes = EMPTY_WEEK_2) -> bytes:
@@ -39,3 +43,74 @@ def test_an_array_is_written_with_its_length() -> None:
     assert dominion.write_array(Code.SCHEDULER_WEEK, ENTREE_WEEK_1) == (
         b"\x00\x07\x9d\x72\x1d\x1c" + ENTREE_WEEK_1
     )
+
+
+def test_the_house_s_schedules_decode() -> None:
+    entree = schedule.week_to_attribute(schedule.decode_week(ENTREE_WEEK_1, EMPTY_WEEK_2))
+    assert entree["mon"] == [["04:30", "08:00"], ["16:30", "23:00"]]
+    assert entree["wed"] == [["04:30", "08:30"], ["16:30", "23:00"]]
+    assert entree["sat"] == entree["sun"] == [["07:00", "23:00"]]
+    sdb = schedule.week_to_attribute(schedule.decode_week(SDB_WEEK_1, EMPTY_WEEK_2))
+    assert sdb["fri"] == [["06:30", "08:00"], ["17:30", "21:30"]]
+    assert sdb["sun"] == [["07:00", "10:00"], ["17:30", "21:30"]]
+    assert schedule.decode_week(EMPTY_WEEK_1, EMPTY_WEEK_2) == {day: [] for day in schedule.DAYS}
+
+
+def test_the_house_s_schedules_encode_back_to_the_same_bytes() -> None:
+    for week_1 in (ENTREE_WEEK_1, SDB_WEEK_1, EMPTY_WEEK_1):
+        assert schedule.encode_week(schedule.decode_week(week_1, EMPTY_WEEK_2)) == (week_1, EMPTY_WEEK_2)
+
+
+def test_five_periods_fill_both_arrays() -> None:
+    day = [(0, 60), (120, 180), (240, 300), (360, 420), (1380, 1440)]
+    week_1, week_2 = schedule.encode_week({"mon": day})
+    assert len(week_1) == 28 and len(week_2) == 42
+    assert schedule.decode_week(week_1, week_2)["mon"] == day
+
+
+@pytest.mark.parametrize(
+    "periods",
+    [
+        [(0, 60)] * 6,  # six periods
+        [(120, 60)],  # end before start
+        [(0, 120), (60, 180)],  # overlap
+    ],
+)
+def test_a_day_that_cannot_be_stored_is_refused(periods) -> None:
+    with pytest.raises(ValueError):
+        schedule.validate_day("mon", periods)
+
+
+@pytest.mark.parametrize("text", ["06:10", "25:00", "24:15", "six"])
+def test_a_time_off_the_quarter_hour_is_refused(text) -> None:
+    with pytest.raises(ValueError):
+        schedule.parse_time(text)
+
+
+def _entree() -> schedule.Week:
+    return schedule.decode_week(ENTREE_WEEK_1, EMPTY_WEEK_2)
+
+
+def test_next_change_within_the_day() -> None:
+    # Thursday 2026-12-17, 10:00: economy until 16:30
+    when = datetime(2026, 12, 17, 10, 0, tzinfo=PARIS)
+    assert not schedule.in_comfort(_entree(), when)
+    assert schedule.next_change(_entree(), when) == datetime(2026, 12, 17, 16, 30, tzinfo=PARIS)
+
+
+def test_next_change_over_the_week_end() -> None:
+    # Sunday 2026-12-20, 23:30: economy until Monday 04:30
+    when = datetime(2026, 12, 20, 23, 30, tzinfo=PARIS)
+    assert schedule.next_change(_entree(), when) == datetime(2026, 12, 21, 4, 30, tzinfo=PARIS)
+
+
+def test_an_empty_week_never_changes() -> None:
+    empty = schedule.decode_week(EMPTY_WEEK_1, EMPTY_WEEK_2)
+    assert schedule.next_change(empty, datetime(2026, 12, 17, 10, 0, tzinfo=PARIS)) is None
+
+
+def test_next_change_keeps_the_wall_clock_over_daylight_saving() -> None:
+    # Saturday 2027-03-27 23:00, the night clocks go forward: Sunday's 07:00 stays 07:00
+    when = datetime(2027, 3, 27, 23, 0, tzinfo=PARIS)
+    change = schedule.next_change(_entree(), when)
+    assert (change.day, change.hour, change.minute) == (28, 7, 0)
