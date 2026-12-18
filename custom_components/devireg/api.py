@@ -15,7 +15,7 @@ import random
 import time
 from typing import Any
 
-from . import dominion
+from . import dominion, schedule
 from .dominion import Code, ControlMode, ControlState
 from .sdg import ConnectionClosed, ConnectionRefused, Grid, SDGError, generate_private_key
 from .sdg.grid import PROTOCOL_DOMINION
@@ -62,7 +62,12 @@ COUNTERS = (
     # changes it without the thermostat pushing it
     Code.SCHEDULER_AWAY,
     Code.SCHEDULER_AWAY_ISPLANNED,
+    # The weekly schedule: the thermostat does not push it when the app changes it
+    Code.SCHEDULER_WEEK,
+    Code.SCHEDULER_WEEK_2,
 )
+SCHEDULE_ARRAYS = (Code.SCHEDULER_WEEK, Code.SCHEDULER_WEEK_2)
+SCHEDULE_SIZES = {Code.SCHEDULER_WEEK: 7 * 4, Code.SCHEDULER_WEEK_2: 7 * 6}
 PING_AFTER = 15
 STALE_AFTER = 30
 # A mode change waits this long at most for the thermostat to report the
@@ -426,6 +431,17 @@ class Thermostat:
     def schedule_period(self) -> str | None:
         """comfort or economy while following the schedule, else None."""
         return STATE_TO_PERIOD.get(self.control_state)
+
+    @property
+    def schedule(self) -> schedule.Week | None:
+        """The weekly comfort periods, once both arrays have been received."""
+        arrays = [self.values.get(code) for code in SCHEDULE_ARRAYS]
+        if any(
+            array is None or len(array) != SCHEDULE_SIZES[code]
+            for code, array in zip(SCHEDULE_ARRAYS, arrays, strict=True)
+        ):
+            return None
+        return schedule.decode_week(*arrays)
 
     def vacation_period(
         self, now: datetime | None = None
@@ -879,6 +895,15 @@ class Thermostat:
             await self._send_and_confirm(out, VACATION_READ_BACK, MODE_NONE, state)
         else:
             await self._send(out, VACATION_READ_BACK)
+
+    async def set_schedule(self, week: schedule.Week) -> None:
+        """Replace the weekly schedule; each day must pass schedule.validate_day."""
+        week_1, week_2 = schedule.encode_week(week)
+        await self._send(
+            dominion.write_array(Code.SCHEDULER_WEEK, week_1)
+            + dominion.write_array(Code.SCHEDULER_WEEK_2, week_2),
+            SCHEDULE_ARRAYS,
+        )
 
 
 class DeviRegHouse:

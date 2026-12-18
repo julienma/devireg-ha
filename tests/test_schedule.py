@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.devireg import dominion, schedule
+from custom_components.devireg import api, dominion, schedule
+from custom_components.devireg.api import DeviRegHouse, Room
 from custom_components.devireg.dominion import Code
+from custom_components.devireg.sdg import generate_private_key
 
+from .fake_sdg import FakeGrid, FakeThermostat
 from .test_protocol import _packet
 
 # Read from the house on 2026-12-18 (the arrays without their length byte)
@@ -114,3 +118,59 @@ def test_next_change_keeps_the_wall_clock_over_daylight_saving() -> None:
     when = datetime(2027, 3, 27, 23, 0, tzinfo=PARIS)
     change = schedule.next_change(_entree(), when)
     assert (change.day, change.hour, change.minute) == (28, 7, 0)
+
+
+async def _house(thermostat: FakeThermostat):
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    await house.start()
+    return house, grid, house.thermostats[thermostat.peer_id]
+
+
+async def _until(predicate) -> None:
+    async with asyncio.timeout(5):
+        while not predicate():
+            await asyncio.sleep(0.02)
+
+
+async def test_the_schedule_is_known_once_both_arrays_arrive(socket_enabled) -> None:
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(ENTREE_WEEK_1))
+    house, grid, thermostat = await _house(fake)
+    try:
+        await _until(lambda: thermostat.schedule is not None)
+        assert thermostat.schedule["mon"] == [(270, 480), (990, 1380)]
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+async def test_the_schedule_is_polled_with_the_counters(socket_enabled, monkeypatch) -> None:
+    monkeypatch.setattr(api, "COUNTERS_INTERVAL", 0.1)
+    fake = FakeThermostat(b"")
+    house, grid, _thermostat = await _house(fake)
+    asks = dominion.read_request(Code.SCHEDULER_WEEK) + dominion.read_request(Code.SCHEDULER_WEEK_2)
+    try:
+        await _until(lambda: sum(asks in m for m in fake.received) >= 2)
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+async def test_set_schedule_writes_both_arrays_then_reads_them_back(socket_enabled) -> None:
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(EMPTY_WEEK_1))
+    house, grid, thermostat = await _house(fake)
+    try:
+        await _until(lambda: thermostat.schedule is not None and thermostat.connected)
+        week = schedule.decode_week(ENTREE_WEEK_1, EMPTY_WEEK_2)
+        await thermostat.set_schedule(week)
+        write = dominion.write_array(Code.SCHEDULER_WEEK, ENTREE_WEEK_1) + dominion.write_array(
+            Code.SCHEDULER_WEEK_2, EMPTY_WEEK_2
+        )
+        assert await fake.message_starting_with(write) == write + dominion.read_request(
+            Code.SCHEDULER_WEEK
+        ) + dominion.read_request(Code.SCHEDULER_WEEK_2)
+    finally:
+        await house.stop()
+        await grid.stop()
