@@ -75,13 +75,16 @@ One per thermostat, `sensor.<room>_schedule` (translation key `schedule`), enum 
 
 - **Target required**: entities, devices or areas; only DEVIreg climate entities in it are used.
   Unlike the vacation actions, no target is refused: rewriting the whole house's schedule by
-  accident must not be possible.
+  accident must not be possible (`entity_id: all` is accepted: it is a choice). Any DEVIreg entity
+  of a thermostat selects it (the card targets the Schedule sensors), so the target resolution
+  shared with the vacation actions matches a thermostat by any of its entities.
 - **Field `schedule`**: `{day: [[start, end], ...]}`, days as `mon`…`sun` (full English names
   accepted, as upstream). Days left out keep their periods; an empty list clears a day.
 - **Checks, before anything is sent** (translated `ServiceValidationError`, English and French): at
   most 5 periods a day, times on the quarter hour, start before end, no overlap, `24:00` only as an
-  end; every targeted thermostat must have its schedule already (else nothing is written, as the
-  days left out come from it).
+  end (the translated message carries upstream's English detail, so `schedule.py` stays as
+  upstream's); every targeted thermostat must have its schedule already (else nothing is written,
+  as the days left out come from it), and the ones that do not are named.
 - **Writes**: per thermostat, the merged week as both arrays in one message, then a read-back of both.
 - **Partial failure**: the others are written; one `HomeAssistantError` names the thermostats that
   did not get it (same rules as the vacation actions, including houses not loaded).
@@ -115,8 +118,9 @@ One per thermostat, `sensor.<room>_schedule` (translation key `schedule`), enum 
     today. The "dérogations Tempo" automation relies on it (with `continue_on_error`, upstream's
     version would have made it fail silently on every red day);
   - with `target_temp_low` / `target_temp_high`, it writes the economy / comfort setpoints of the
-    schedule (every day). Refused, translated: a range outside schedule mode, a value outside
-    5–35 °C, economy above comfort.
+    schedule (every day). Home Assistant already requires both together, within 5–35 °C, low not
+    above high; the integration refuses, translated, a range outside schedule mode (option off, or
+    an override, manual, vacation, pause, Off).
 - **Change of behaviour, accepted**: with the range on, moving the card's handles (or HomeKit, Siri)
   changes the schedule's setpoints for good, like the DEVIsmart app's main screen, instead of an
   override until the next period, like the thermostat's own screen (`ESSAI.md` test 22). Preset
