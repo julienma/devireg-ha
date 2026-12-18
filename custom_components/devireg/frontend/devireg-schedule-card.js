@@ -95,6 +95,31 @@ const toMinutes = (text) => {
   return h * 60 + m;
 };
 const pad = (n) => String(n).padStart(2, "0");
+// A moment as the thermostats see it: weekday, date and minutes in Home
+// Assistant's time zone, whatever the browser's (away from home, say)
+const WEEKDAYS = { Mon: "mon", Tue: "tue", Wed: "wed", Thu: "thu", Fri: "fri", Sat: "sat", Sun: "sun" };
+const homeClock = (date, timeZone) => {
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(date);
+  } catch (err) {
+    // Unknown zone: the browser's clock is the best left
+    return {
+      day: DAYS[(date.getDay() + 6) % 7],
+      date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+      minutes: date.getHours() * 60 + date.getMinutes(),
+    };
+  }
+  const part = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return {
+    day: WEEKDAYS[part.weekday],
+    date: `${part.year}-${part.month}-${part.day}`,
+    minutes: (Number(part.hour) % 24) * 60 + Number(part.minute),
+  };
+};
 const toText = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 const escapeHtml = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -183,9 +208,10 @@ class DeviRegScheduleCard extends HTMLElement {
   }
 
   _weekHtml(week, state) {
-    const today = DAYS[(new Date().getDay() + 6) % 7];
-    const now = new Date();
-    const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+    const timeZone = this._hass.config && this._hass.config.time_zone;
+    const now = homeClock(new Date(), timeZone);
+    const today = now.day;
+    const nowPct = (now.minutes / 1440) * 100;
     const rows = DAYS.map((day) => {
       const blocks = (week[day] || [])
         .map(([start, end]) => {
@@ -201,9 +227,13 @@ class DeviRegScheduleCard extends HTMLElement {
           <span class="bar">${blocks}${marker}</span>
         </button>`;
     }).join("");
-    const next = state.attributes.next_change ? new Date(state.attributes.next_change) : null;
+    const next = state.attributes.next_change ? homeClock(new Date(state.attributes.next_change), timeZone) : null;
+    // The day too when the change is not today (an empty day, the weekend)
+    const until = next
+      ? ` ${this._t("until")} ${next.date === now.date ? "" : `${this._day(next.day)} `}${toText(next.minutes)}`
+      : "";
     const status = state.state === "comfort" || state.state === "economy"
-      ? `${this._t("now")} <b>${this._t(state.state === "comfort" ? "comfort" : "economy")}</b>${next ? ` ${this._t("until")} ${pad(next.getHours())}:${pad(next.getMinutes())}` : ""}`
+      ? `${this._t("now")} <b>${this._t(state.state === "comfort" ? "comfort" : "economy")}</b>${until}`
       : "";
     return `<div class="status">${status}</div>${this._differNote()}
       <div class="scale"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
