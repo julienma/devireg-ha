@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
 
@@ -292,3 +293,12 @@ async def test_a_thermostat_that_did_not_get_it_is_named(
             await _set_schedule(hass, {"entity_id": "climate.bathroom", "schedule": {"mon": []}})
         assert error.value.translation_key == "schedule_not_sent"
         assert error.value.translation_placeholders == {"names": "Bathroom"}
+
+
+async def test_the_card_is_served(hass: HomeAssistant, hass_client, socket_enabled) -> None:
+    assert await async_setup_component(hass, "http", {})
+    async with house_with(hass, ControlState.AT_HOME):
+        client = await hass_client()
+        response = await client.get("/devireg/devireg-schedule-card.js")
+        assert response.status == 200
+        assert "devireg-schedule-card" in await response.text()

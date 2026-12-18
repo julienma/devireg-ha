@@ -18,8 +18,74 @@
  */
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const DAY_LABELS = {
-  mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun",
+// The card's text, following Home Assistant's language
+const STRINGS = {
+  en: {
+    days: { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" },
+    schedule: "Schedule",
+    not_found: "Entity {entity} not found.",
+    not_received: "The schedule hasn't been received from the thermostat yet.",
+    economy_all_day: "Economy all day",
+    edit_day: "Edit {day}: {times}",
+    now: "Now:",
+    comfort: "Comfort",
+    economy: "Economy",
+    until: "until",
+    hint: "Tap a day to change it. Shaded = comfort, the rest is economy.",
+    no_schedule_from: "No schedule yet from {names}.",
+    same_schedule: "Same schedule on all {count} thermostats.",
+    differ: "The thermostats' schedules differ. Showing {name}. Saving a day writes it to all of them.",
+    earlier: "{label} 15 minutes earlier",
+    later: "{label} 15 minutes later",
+    period_start: "Period {n} start",
+    period_end: "Period {n} end",
+    remove_period: "Remove period {n}",
+    comfort_periods: "{day}: comfort periods",
+    save_writes_all: "Save writes to all {count} thermostats.",
+    no_periods: "No comfort periods: economy all day.",
+    add_period: "+ Add period",
+    also_apply: "Also apply to",
+    cancel: "Cancel",
+    save: "Save",
+    saving: "Saving…",
+    fill_every_time: "Fill in every time.",
+    quarter_hour: "Times must be on a quarter hour (:00, :15, :30, :45).",
+    not_before: "{start} is not before {end}.",
+    overlap: "Periods overlap.",
+  },
+  fr: {
+    days: { mon: "Lun", tue: "Mar", wed: "Mer", thu: "Jeu", fri: "Ven", sat: "Sam", sun: "Dim" },
+    schedule: "Programme",
+    not_found: "Entité {entity} introuvable.",
+    not_received: "Le programme n'a pas encore été reçu du thermostat.",
+    economy_all_day: "Éco toute la journée",
+    edit_day: "Modifier {day} : {times}",
+    now: "Maintenant :",
+    comfort: "Confort",
+    economy: "Éco",
+    until: "jusqu'à",
+    hint: "Touchez un jour pour le modifier. Zone colorée = confort, le reste est en éco.",
+    no_schedule_from: "Pas encore de programme de {names}.",
+    same_schedule: "Même programme sur les {count} thermostats.",
+    differ: "Les programmes des thermostats diffèrent. Affiché : {name}. Enregistrer un jour l'écrit sur tous.",
+    earlier: "{label} 15 minutes plus tôt",
+    later: "{label} 15 minutes plus tard",
+    period_start: "Début de la période {n}",
+    period_end: "Fin de la période {n}",
+    remove_period: "Supprimer la période {n}",
+    comfort_periods: "{day} : périodes de confort",
+    save_writes_all: "Enregistrer écrit sur les {count} thermostats.",
+    no_periods: "Aucune période de confort : éco toute la journée.",
+    add_period: "+ Ajouter une période",
+    also_apply: "Appliquer aussi à",
+    cancel: "Annuler",
+    save: "Enregistrer",
+    saving: "Enregistrement…",
+    fill_every_time: "Renseignez toutes les heures.",
+    quarter_hour: "Les heures doivent tomber au quart d'heure (:00, :15, :30, :45).",
+    not_before: "{start} n'est pas avant {end}.",
+    overlap: "Les périodes se chevauchent.",
+  },
 };
 const MAX_PERIODS = 5;
 const STEP = 15; // minutes per tap
@@ -66,6 +132,18 @@ class DeviRegScheduleCard extends HTMLElement {
     return { entity: entity || "sensor.example_schedule" };
   }
 
+  _t(key, params = {}) {
+    const language = ((this._hass && this._hass.language) || "en").split("-")[0];
+    const table = STRINGS[language] || STRINGS.en;
+    const text = table[key] !== undefined ? table[key] : STRINGS.en[key];
+    return text.replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  }
+
+  _day(day) {
+    const language = ((this._hass && this._hass.language) || "en").split("-")[0];
+    return (STRINGS[language] || STRINGS.en).days[day];
+  }
+
   _week() {
     const state = this._hass && this._hass.states[this._config.entity];
     return state && state.attributes.schedule ? state.attributes.schedule : null;
@@ -75,12 +153,12 @@ class DeviRegScheduleCard extends HTMLElement {
     if (!this.shadowRoot || !this._config) return;
     const state = this._hass && this._hass.states[this._config.entity];
     const week = this._week();
-    const title = this._config.title || (state && state.attributes.friendly_name) || "Schedule";
+    const title = this._config.title || (state && state.attributes.friendly_name) || this._t("schedule");
     let body;
     if (!state) {
-      body = `<div class="msg">Entity ${escapeHtml(this._config.entity)} not found.</div>`;
+      body = `<div class="msg">${this._t("not_found", { entity: escapeHtml(this._config.entity) })}</div>`;
     } else if (!week) {
-      body = `<div class="msg">The schedule hasn't been received from the thermostat yet.</div>`;
+      body = `<div class="msg">${this._t("not_received")}</div>`;
     } else if (this._editing) {
       body = this._editorHtml();
     } else {
@@ -103,20 +181,20 @@ class DeviRegScheduleCard extends HTMLElement {
         })
         .join("");
       const marker = day === today ? `<div class="now" style="left:${nowPct}%"></div>` : "";
-      const times = (week[day] || []).map(([s, e]) => `${s}–${e}`).join(", ") || "Economy all day";
-      return `<button class="row${day === today ? " today" : ""}" data-day="${day}" aria-label="Edit ${DAY_LABELS[day]}: ${times}">
-          <span class="day">${DAY_LABELS[day]}</span>
+      const times = (week[day] || []).map(([s, e]) => `${s}–${e}`).join(", ") || this._t("economy_all_day");
+      return `<button class="row${day === today ? " today" : ""}" data-day="${day}" aria-label="${this._t("edit_day", { day: this._day(day), times })}">
+          <span class="day">${this._day(day)}</span>
           <span class="bar">${blocks}${marker}</span>
         </button>`;
     }).join("");
     const next = state.attributes.next_change ? new Date(state.attributes.next_change) : null;
     const status = state.state === "comfort" || state.state === "economy"
-      ? `Now: <b>${state.state === "comfort" ? "Comfort" : "Economy"}</b>${next ? ` until ${pad(next.getHours())}:${pad(next.getMinutes())}` : ""}`
+      ? `${this._t("now")} <b>${this._t(state.state === "comfort" ? "comfort" : "economy")}</b>${next ? ` ${this._t("until")} ${pad(next.getHours())}:${pad(next.getMinutes())}` : ""}`
       : "";
     return `<div class="status">${status}</div>${this._differNote()}
       <div class="scale"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
       <div class="rows">${rows}</div>
-      <div class="hint">Tap a day to change it. Shaded = comfort, the rest is economy.</div>`;
+      <div class="hint">${this._t("hint")}</div>`;
   }
 
   // With several thermostats, say when their schedules don't match
@@ -128,46 +206,46 @@ class DeviRegScheduleCard extends HTMLElement {
     });
     const missing = this._entities.filter((_, i) => weeks[i] === null);
     if (missing.length) {
-      return `<div class="note">No schedule yet from ${missing.map(escapeHtml).join(", ")}.</div>`;
+      return `<div class="note">${this._t("no_schedule_from", { names: missing.map(escapeHtml).join(", ") })}</div>`;
     }
     if (weeks.every((w) => w === weeks[0])) {
-      return `<div class="note">Same schedule on all ${this._entities.length} thermostats.</div>`;
+      return `<div class="note">${this._t("same_schedule", { count: this._entities.length })}</div>`;
     }
     const first = this._hass.states[this._entities[0]];
     const name = (first && first.attributes.friendly_name) || this._entities[0];
-    return `<div class="note warn">The thermostats' schedules differ. Showing ${escapeHtml(name)}. Saving a day writes it to all of them.</div>`;
+    return `<div class="note warn">${this._t("differ", { name: escapeHtml(name) })}</div>`;
   }
 
   _editorHtml() {
     const { day, periods, copyTo } = this._editing;
     const stepper = (i, k, label) => `
           <div class="stepper" role="group" aria-label="${label}">
-            <button class="step" data-step="-1" data-i="${i}" data-k="${k}" aria-label="${label} 15 minutes earlier">−</button>
+            <button class="step" data-step="-1" data-i="${i}" data-k="${k}" aria-label="${this._t("earlier", { label })}">−</button>
             <span class="time" data-time="${i}-${k}" aria-live="polite">${periods[i][k]}</span>
-            <button class="step" data-step="1" data-i="${i}" data-k="${k}" aria-label="${label} 15 minutes later">+</button>
+            <button class="step" data-step="1" data-i="${i}" data-k="${k}" aria-label="${this._t("later", { label })}">+</button>
           </div>`;
     const list = periods.map((_, i) => `
         <div class="period">
           <div class="times">
-            ${stepper(i, 0, `Period ${i + 1} start`)}
+            ${stepper(i, 0, this._t("period_start", { n: i + 1 }))}
             <span class="dash">–</span>
-            ${stepper(i, 1, `Period ${i + 1} end`)}
+            ${stepper(i, 1, this._t("period_end", { n: i + 1 }))}
           </div>
-          <button class="icon" data-remove="${i}" aria-label="Remove period ${i + 1}">✕</button>
+          <button class="icon" data-remove="${i}" aria-label="${this._t("remove_period", { n: i + 1 })}">✕</button>
         </div>`).join("");
     const copies = DAYS.filter((d) => d !== day).map((d) => `
-        <label class="copy"><input type="checkbox" data-copy="${d}" ${copyTo.has(d) ? "checked" : ""}>${DAY_LABELS[d]}</label>`).join("");
+        <label class="copy"><input type="checkbox" data-copy="${d}" ${copyTo.has(d) ? "checked" : ""}>${this._day(d)}</label>`).join("");
     return `<div class="editor">
-        <div class="etitle">${DAY_LABELS[day]}: comfort periods</div>
-        ${this._entities.length > 1 ? `<div class="note">Save writes to all ${this._entities.length} thermostats.</div>` : ""}
-        ${list || '<div class="msg">No comfort periods: economy all day.</div>'}
-        <button class="link" data-add ${this._freeSlot() ? "" : "disabled"}>+ Add period</button>
-        <div class="etitle small">Also apply to</div>
+        <div class="etitle">${this._t("comfort_periods", { day: this._day(day) })}</div>
+        ${this._entities.length > 1 ? `<div class="note">${this._t("save_writes_all", { count: this._entities.length })}</div>` : ""}
+        ${list || `<div class="msg">${this._t("no_periods")}</div>`}
+        <button class="link" data-add ${this._freeSlot() ? "" : "disabled"}>${this._t("add_period")}</button>
+        <div class="etitle small">${this._t("also_apply")}</div>
         <div class="copies">${copies}</div>
         ${this._error ? `<div class="error">${escapeHtml(this._error)}</div>` : ""}
         <div class="actions">
-          <button class="btn" data-cancel>Cancel</button>
-          <button class="btn primary" data-save ${this._saving ? "disabled" : ""}>${this._saving ? "Saving…" : "Save"}</button>
+          <button class="btn" data-cancel>${this._t("cancel")}</button>
+          <button class="btn primary" data-save ${this._saving ? "disabled" : ""}>${this._t(this._saving ? "saving" : "save")}</button>
         </div>
       </div>`;
   }
@@ -312,10 +390,10 @@ class DeviRegScheduleCard extends HTMLElement {
     for (const [start, end] of sorted) {
       const s = toMinutes(start);
       const e = toMinutes(end);
-      if (Number.isNaN(s) || Number.isNaN(e)) return "Fill in every time.";
-      if (s % 15 || e % 15) return "Times must be on a quarter hour (:00, :15, :30, :45).";
-      if (s >= e) return `${start} is not before ${end}.`;
-      if (s < previousEnd) return "Periods overlap.";
+      if (Number.isNaN(s) || Number.isNaN(e)) return this._t("fill_every_time");
+      if (s % 15 || e % 15) return this._t("quarter_hour");
+      if (s >= e) return this._t("not_before", { start, end });
+      if (s < previousEnd) return this._t("overlap");
       previousEnd = e;
     }
     return "";

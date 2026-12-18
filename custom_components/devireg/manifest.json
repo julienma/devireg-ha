@@ -1,6 +1,7 @@
 {
   "domain": "devireg",
   "name": "DEVIreg Smart",
+  "after_dependencies": ["frontend", "http"],
   "categories": ["climate.thermostats_heating"],
   "codeowners": ["@julienma"],
   "config_flow": true,
