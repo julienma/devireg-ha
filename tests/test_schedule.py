@@ -7,16 +7,18 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.devireg import api, dominion, schedule
 from custom_components.devireg.api import DeviRegHouse, Room
+from custom_components.devireg.const import DOMAIN
 from custom_components.devireg.dominion import Code, ControlState
 from custom_components.devireg.sdg import generate_private_key
 
 from .fake_sdg import FakeGrid, FakeThermostat
-from .test_climate import house_with
+from .test_climate import _writes, house_with
 from .test_protocol import _packet
 
 # Read from the house on 2026-12-18 (the arrays without their length byte)
@@ -195,3 +197,98 @@ async def test_the_schedule_sensor_waits_for_the_schedule(hass: HomeAssistant, s
     async with house_with(hass, ControlState.AT_HOME):
         await hass.async_block_till_done()
         assert hass.states.get("sensor.bathroom_schedule").state == "unavailable"
+
+
+async def _set_schedule(hass: HomeAssistant, data: dict) -> None:
+    await hass.services.async_call(DOMAIN, "set_schedule", data, blocking=True)
+
+
+def _wait_for_schedule(hass: HomeAssistant):
+    async def wait() -> None:
+        async with asyncio.timeout(5):
+            while (s := hass.states.get("sensor.bathroom_schedule")) is None or s.state == "unavailable":
+                await hass.async_block_till_done()
+                await asyncio.sleep(0.02)
+
+    return wait()
+
+
+async def test_set_schedule_changes_only_the_days_given(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)) as fake:
+        await _wait_for_schedule(hass)
+        await _set_schedule(
+            hass, {"entity_id": "climate.bathroom", "schedule": {"monday": [["06:00", "08:00"]], "sun": []}}
+        )
+        expected = dict(_entree(), mon=[(360, 480)], sun=[])
+        week_1, week_2 = schedule.encode_week(expected)
+        write = dominion.write_array(Code.SCHEDULER_WEEK, week_1) + dominion.write_array(
+            Code.SCHEDULER_WEEK_2, week_2
+        )
+        assert await fake.message_starting_with(write)
+
+
+async def test_the_card_s_target_the_schedule_sensor_works(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(EMPTY_WEEK_1)) as fake:
+        await _wait_for_schedule(hass)
+        await _set_schedule(
+            hass, {"entity_id": ["sensor.bathroom_schedule"], "schedule": {"mon": [["06:00", "07:00"]]}}
+        )
+        week_1, _ = schedule.encode_week({"mon": [(360, 420)]})
+        assert await fake.message_starting_with(dominion.write_array(Code.SCHEDULER_WEEK, week_1))
+
+
+async def test_set_schedule_needs_a_target(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)) as fake:
+        await _wait_for_schedule(hass)
+        with pytest.raises(ServiceValidationError) as error:
+            await _set_schedule(hass, {"schedule": {"mon": []}})
+        assert error.value.translation_key == "schedule_needs_target"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        {"mon": [["06:10", "08:00"]]},
+        {"mon": [["08:00", "06:00"]]},
+        {"mon": [["06:00", "09:00"], ["08:00", "10:00"]]},
+        {"funday": []},
+    ],
+)
+async def test_an_invalid_schedule_writes_nothing(hass: HomeAssistant, socket_enabled, days) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)) as fake:
+        await _wait_for_schedule(hass)
+        with pytest.raises(ServiceValidationError) as error:
+            await _set_schedule(hass, {"entity_id": "climate.bathroom", "schedule": days})
+        assert error.value.translation_key == "invalid_schedule"
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+async def test_a_schedule_not_received_yet_writes_nothing(hass: HomeAssistant, socket_enabled) -> None:
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(ServiceValidationError) as error:
+            await _set_schedule(hass, {"entity_id": "climate.bathroom", "schedule": {"mon": []}})
+        assert error.value.translation_key == "schedule_not_received"
+        assert error.value.translation_placeholders == {"names": "Bathroom"}
+        await asyncio.sleep(0.1)
+        assert _writes(fake) == []
+
+
+async def test_a_thermostat_that_did_not_get_it_is_named(
+    hass: HomeAssistant, socket_enabled, monkeypatch
+) -> None:
+    async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)):
+        await _wait_for_schedule(hass)
+        thermostat = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.house.thermostats
+
+        async def fail(_week) -> None:
+            raise api.DeviRegError("lost")
+
+        (only,) = thermostat.values()
+        monkeypatch.setattr(only, "set_schedule", fail)
+        with pytest.raises(HomeAssistantError) as error:
+            await _set_schedule(hass, {"entity_id": "climate.bathroom", "schedule": {"mon": []}})
+        assert error.value.translation_key == "schedule_not_sent"
+        assert error.value.translation_placeholders == {"names": "Bathroom"}

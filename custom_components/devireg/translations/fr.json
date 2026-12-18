@@ -220,6 +220,18 @@
     },
     "vacation_not_sent": {
       "message": "Ces thermostats n'ont pas reçu la demande : {names}."
+    },
+    "schedule_needs_target": {
+      "message": "Choisissez les thermostats dont modifier le programme : cette action exige une cible."
+    },
+    "invalid_schedule": {
+      "message": "Ce programme ne peut pas être enregistré : {error}."
+    },
+    "schedule_not_received": {
+      "message": "Le programme de ces thermostats n'a pas encore été reçu, rien n'a été modifié : {names}."
+    },
+    "schedule_not_sent": {
+      "message": "Ces thermostats n'ont pas reçu le programme : {names}."
     }
   },
   "services": {
@@ -240,6 +252,16 @@
     "cancel_vacation": {
       "name": "Annuler les vacances",
       "description": "Annule les vacances programmées ou en cours : les thermostats reviennent à leur mode. Sans cible, tous les thermostats DEVIreg."
+    },
+    "set_schedule": {
+      "name": "Modifier le programme",
+      "description": "Modifie les périodes de confort du programme hebdomadaire des thermostats ciblés (une cible est obligatoire). Les jours non donnés restent tels quels ; une liste vide laisse un jour en éco.",
+      "fields": {
+        "schedule": {
+          "name": "Programme",
+          "description": "Jours (mon … sun) avec jusqu'à 5 périodes de confort chacun, [début, fin], au quart d'heure ; 24:00 termine une journée. L'attribut semaine du capteur Programme a ce format."
+        }
+      }
     }
   }
 }
