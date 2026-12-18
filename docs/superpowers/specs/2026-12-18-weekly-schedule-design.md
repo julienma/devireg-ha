@@ -24,7 +24,10 @@ Take upstream's self-contained parts nearly as they are, so later syncs stay eas
 `custom_components/devireg/schedule.py` (codec and time arithmetic, no Home Assistant code) and
 `frontend/devireg-schedule-card.js` (plus a French translation, see below). Rewrite the glue in this
 fork's style: `api.py`, the sensor, the action, the option and the climate range, with translated
-errors and this fork's tests. Each commit names the upstream commits it ports (`ca84c5e`,
+errors and this fork's tests. The code review then changed `schedule.py` in two places, worth offering upstream:
+`next_change` takes each day's edges in time order (the thermostat's order need not be
+chronological), and `replace_days` re-encodes only the days given, so writing one day keeps the
+other days' bytes (decoding drops bytes it cannot read). Each commit names the upstream commits it ports (`ca84c5e`,
 `f39154b` for zones, `3eff222` for the range, `1af6f9a` for the README).
 
 ## What is known about the schedule
