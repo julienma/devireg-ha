@@ -238,7 +238,10 @@ the app to show it.
 **Comfort and economy as a range.** Off by default. Turn it on in Settings, Devices & services,
 DEVIreg Smart, Configure (changing it reloads the house). When the thermostat follows its schedule
 with no override, the climate card then shows two handles: economy and comfort. In every other case
-(manual, override, vacation, pause, Off) it shows the single setpoint as before.
+(manual, override, vacation, pause, Off) it shows the single setpoint as before. Home Assistant draws
+the range for heating and cooling: economy, the low handle, is orange (heat below it) and comfort,
+the high one, is blue (cool above it). The integration cannot change these colours; HomeKit likewise
+calls them heating and cooling thresholds.
 
 This changes what the handles do. Moving them changes the schedule's setpoints for every day, like the
 main screen of the DEVIsmart app, instead of an override until the next period (HomeKit and Siri
