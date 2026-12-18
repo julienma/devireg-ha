@@ -199,6 +199,30 @@ async def test_set_schedule_writes_both_arrays_then_reads_them_back(socket_enabl
         await grid.stop()
 
 
+async def test_a_second_write_keeps_the_first_one_s_days(socket_enabled) -> None:
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(EMPTY_WEEK_1))
+    house, grid, thermostat = await _house(fake)
+    try:
+        await _until(lambda: thermostat.schedule is not None and thermostat.connected)
+        # Back to back, before the thermostat answers the first read-back
+        await thermostat.set_schedule({"mon": [(360, 480)]})
+        await thermostat.set_schedule({"tue": [(420, 540)]})
+        week_1, week_2 = schedule.encode_week({"mon": [(360, 480)], "tue": [(420, 540)]})
+        write = dominion.write_array(Code.SCHEDULER_WEEK, week_1) + dominion.write_array(
+            Code.SCHEDULER_WEEK_2, week_2
+        )
+        assert await fake.message_starting_with(write)
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+def test_a_time_with_zero_seconds_is_read() -> None:
+    assert schedule.parse_time("06:30:00") == 390
+    with pytest.raises(ValueError):
+        schedule.parse_time("06:30:10")
+
+
 async def test_the_schedule_sensor_shows_the_week(hass: HomeAssistant, socket_enabled) -> None:
     async with house_with(hass, ControlState.AT_HOME, _week_packets(ENTREE_WEEK_1)):
         async with asyncio.timeout(5):

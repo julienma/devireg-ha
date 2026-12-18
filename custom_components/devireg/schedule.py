@@ -93,9 +93,12 @@ def replace_days(week_1: bytes, week_2: bytes, days: Week) -> tuple[bytes, bytes
 
 
 def parse_time(text: str) -> int:
-    """'HH:MM' to minutes; '24:00' is the end of the day."""
+    """'HH:MM' (or 'HH:MM:00', as time helpers give it) to minutes; '24:00' ends the day."""
+    parts = str(text).strip().split(":")
     try:
-        hours, minutes = (int(part) for part in str(text).strip().split(":"))
+        if len(parts) == 3 and int(parts[2]) == 0:
+            parts = parts[:2]
+        hours, minutes = (int(part) for part in parts)
     except ValueError as err:
         raise ValueError(f"'{text}' is not a time like 06:30") from err
     if not (0 <= hours <= 24 and 0 <= minutes < 60) or (hours == 24 and minutes):

@@ -910,11 +910,29 @@ class Thermostat:
             week_1, week_2 = schedule.encode_week(days)
         else:
             raise DeviRegError(f"{self.name} has not sent its schedule yet")
-        await self._send(
-            dominion.write_array(Code.SCHEDULER_WEEK, week_1)
-            + dominion.write_array(Code.SCHEDULER_WEEK_2, week_2),
-            SCHEDULE_ARRAYS,
-        )
+        # Kept at once: a call made before the read-back answers (an automation
+        # writing Monday then Tuesday) must build on these arrays, else it
+        # would write the old ones back and undo this call's days
+        previous = {code: self.values.get(code) for code in SCHEDULE_ARRAYS}
+        sent = {Code.SCHEDULER_WEEK: week_1, Code.SCHEDULER_WEEK_2: week_2}
+        self.values.update(sent)
+        try:
+            await self._send(
+                dominion.write_array(Code.SCHEDULER_WEEK, week_1)
+                + dominion.write_array(Code.SCHEDULER_WEEK_2, week_2),
+                SCHEDULE_ARRAYS,
+            )
+        except DeviRegError:
+            # Not sent: back to the thermostat's arrays, unless a later call changed them
+            if all(self.values.get(code) == value for code, value in sent.items()):
+                for code, value in previous.items():
+                    if value is None:
+                        self.values.pop(code, None)
+                    else:
+                        self.values[code] = value
+            raise
+        # The read-back answer matches these arrays and so notifies nothing
+        self._house.notify(self)
 
 
 class DeviRegHouse:
