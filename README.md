@@ -241,7 +241,9 @@ with no override, the climate card then shows two handles: economy and comfort. 
 (manual, override, vacation, pause, Off) it shows the single setpoint as before. Home Assistant draws
 the range for heating and cooling: economy, the low handle, is orange (heat below it) and comfort,
 the high one, is blue (cool above it). The integration cannot change these colours; HomeKit likewise
-calls them heating and cooling thresholds.
+calls them heating and cooling thresholds. After turning the option on or off, reload the HomeKit Bridge
+integration (or restart Home Assistant): HomeKit Bridge does not rebuild an accessory whose features
+change across a reload, and would keep showing a single, stale setpoint.
 
 This changes what the handles do. Moving them changes the schedule's setpoints for every day, like the
 main screen of the DEVIsmart app, instead of an override until the next period (HomeKit and Siri
