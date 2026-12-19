@@ -108,3 +108,31 @@ async def test_send_refuses_a_message_too_big() -> None:
     tunnel._key = bytes(32)
     with pytest.raises(SDGError, match="does not fit"):
         await tunnel.send(bytes(MAX_MESSAGE_SIZE + 1))
+
+
+class _Sink:
+    """A writer that keeps nothing."""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"\x02\x08\x05",  # forwarding reply whose signature is a number
+        b"\x02\xff",  # forwarding reply that is not protobuf
+        b"\x03\x0a\x05ab",  # forwarding error cut short
+    ],
+    ids=["signature-number", "not-protobuf", "error-cut-short"],
+)
+async def test_a_garbled_forwarding_reply_is_a_protocol_error(reply: bytes) -> None:
+    """Not an AttributeError: the iOS path and the pairing errors expect SDGError."""
+    reader = asyncio.StreamReader()
+    reader.feed_data(len(reply).to_bytes(2, "big") + reply)
+    tunnel = Tunnel(reader, _Sink(), OUR_PK, OUR_SK, grid=False)
+    with pytest.raises(ProtocolError):
+        await tunnel._forward(b"\x01" * 16)

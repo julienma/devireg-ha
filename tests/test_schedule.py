@@ -143,6 +143,16 @@ def test_next_change_keeps_the_wall_clock_over_daylight_saving() -> None:
     assert (change.day, change.hour, change.minute) == (28, 7, 0)
 
 
+def test_next_change_is_never_past_in_the_hour_repeated_when_clocks_go_back() -> None:
+    # Sunday 2026-10-25, 02:05 the second time (UTC+1): the 02:15 edge seen at
+    # 02:15 UTC+2 is already past; the next change must still be ahead
+    week = {"sun": [(2 * 60 + 15, 6 * 60)]}
+    when = datetime(2026, 10, 25, 2, 5, tzinfo=PARIS, fold=1)
+    change = schedule.next_change(week, when)
+    assert change is not None
+    assert change.timestamp() > when.timestamp()
+
+
 async def _house(thermostat: FakeThermostat):
     grid = FakeGrid(thermostat)
     house = DeviRegHouse(

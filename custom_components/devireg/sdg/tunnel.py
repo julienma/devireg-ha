@@ -213,13 +213,21 @@ class Tunnel:
             if msg_type == MSG_FORWARD_HOLD:
                 # Sometimes sent before the reply; meaning unknown, ignored.
                 continue
+            try:
+                fields = proto.decode(body)
+            except ValueError as err:
+                # A protocol error like the others, so callers retry or report it
+                raise ProtocolError(f"Garbled forwarding message {msg_type}") from err
             if msg_type == MSG_FORWARD_REPLY:
-                signature = proto.decode(body).get(1, b"").decode()
+                signature = fields.get(1, b"")
+                if not isinstance(signature, bytes):
+                    raise ProtocolError(f"Wrong forwarding signature {signature!r}")
+                signature = signature.decode(errors="replace")
                 if signature != FORWARD_REMOTE_SIGNATURE:
                     raise ProtocolError(f"Wrong forwarding signature {signature}")
                 return
             if msg_type == MSG_FORWARD_ERROR:
-                code = proto.decode(body).get(1)
+                code = fields.get(1)
                 if code == FORWARD_PEER_TIMEOUT:
                     raise PeerTimeout("Peer did not answer (offline or too many connections)")
                 raise SDGError(f"Forwarding failed with code {code}")

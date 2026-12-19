@@ -625,6 +625,10 @@ class Grid:
                 task.cancel()
             await asyncio.gather(ours, theirs, return_exceptions=True)
             await self._stop_accepting_calls()
+        # A way may have delivered the house just as the deadline passed
+        for task in (ours, theirs):
+            if not task.cancelled() and task.exception() is None:
+                return task.result()
         self._raise_fetch_failure(ours, theirs)
 
     def _raise_fetch_failure(self, ours: asyncio.Task, theirs: asyncio.Task) -> NoReturn:

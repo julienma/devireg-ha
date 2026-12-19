@@ -164,6 +164,12 @@ def next_change(week: Week, when: datetime) -> datetime | None:
         )
         for edge in edges:
             moment = day_start + timedelta(minutes=edge)
-            if moment > when and in_comfort(week, moment) != now_comfort:
+            # Compared as instants: in the hour repeated when clocks go back, a
+            # wall-clock comparison would return an edge already past (its first
+            # occurrence), and the sensor's timer would fire again at once
+            if moment.timestamp() <= when.timestamp():
+                # The edge's second occurrence, in that repeated hour
+                moment = moment.replace(fold=1)
+            if moment.timestamp() > when.timestamp() and in_comfort(week, moment) != now_comfort:
                 return moment
     return None
