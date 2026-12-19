@@ -21,7 +21,59 @@ from nacl.bindings import (
 )
 
 from custom_components.devireg.sdg import proto
+from custom_components.devireg.sdg.grid import PROTOCOL_CONFIGURATION
 from custom_components.devireg.sdg.tunnel import PACKET_MAGIC
+
+
+def incoming_call(
+    call_id: int | None,
+    peer_id: str,
+    protocol: str = PROTOCOL_CONFIGURATION,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 1,
+    tunnel_id: bytes = b"callback",
+) -> bytes:
+    """Message 12 as the grid sends it, type byte included. No call_id: field left out."""
+    endpoint = proto.encode([(1, proto.LENGTH, host), (2, proto.VARINT, port)])
+    peer = proto.encode(
+        [(3, proto.LENGTH, peer_id), (4, proto.LENGTH, endpoint), (5, proto.LENGTH, tunnel_id)]
+    )
+    fields: list = [] if call_id is None else [(1, proto.VARINT, call_id)]
+    fields += [(2, proto.LENGTH, peer), (3, proto.LENGTH, protocol)]
+    return b"\x0c" + proto.encode(fields)
+
+
+def repeated(data: bytes, number: int) -> list[bytes]:
+    """All values of a repeated length-delimited field (proto.decode keeps the last)."""
+    values, pos = [], 0
+
+    def varint() -> int:
+        nonlocal pos
+        result = shift = 0
+        while True:
+            byte = data[pos]
+            pos += 1
+            result |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return result
+            shift += 7
+
+    while pos < len(data):
+        key = varint()
+        field, wire = key >> 3, key & 7
+        if wire == proto.VARINT:
+            varint()
+        elif wire == proto.LENGTH:
+            size = varint()
+            if field == number:
+                values.append(data[pos : pos + size])
+            pos += size
+        elif wire == proto.FIXED32:
+            pos += 4
+        else:
+            pos += 8
+    return values
 
 
 def tolerate_hang_ups(handler):

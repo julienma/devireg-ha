@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from hashlib import sha512
 import json
 import logging
@@ -50,6 +51,9 @@ MSG_INCOMING_CALL = 12
 MSG_INCOMING_CALL_REPLY = 13
 MSG_PAIR_REMOTE = 32
 MSG_PAIR_REMOTE_REPLY = 33
+# The list of peers that may call us, and the grid's confirmation
+MSG_PAIRINGS_REPLY = 21
+MSG_PAIRINGS = 22
 
 MSG_PAIRING_CHALLENGE = 3
 MSG_PAIRING_RESPONSE = 4
@@ -67,10 +71,71 @@ PROTOCOL_CONFIGURATION = "dominion-configuration-1.0"
 # Waits between attempts to fetch the house from the phone. Right after
 # pairing the relay or the app often turns the first call down.
 CONFIG_RETRY_DELAYS = (1, 2, 3, 4)
+# How long to wait in total for the house after pairing
+CONFIG_TIMEOUT = 60
+# How long the app has to call us with the house (the iOS app does)
+INCOMING_CALL_TIMEOUT = 30
+# Calls kept waiting while pairing; any beyond are refused
+MAX_PENDING_CALLS = 4
 
 
 # Servers found by DNS that are not built in, already logged once
 _reported_servers: set[str] = set()
+
+
+def _text(value: Any) -> str:
+    """A text field, or "" when it has another wire type.
+
+    bytes() of a number would allocate that many bytes.
+    """
+    return value.decode(errors="replace") if isinstance(value, bytes) else ""
+
+
+def _message(value: Any) -> dict[int, Any]:
+    """A nested message, or {} when missing or garbled."""
+    if not isinstance(value, bytes):
+        return {}
+    try:
+        return proto.decode(value)
+    except ValueError:
+        return {}
+
+
+@dataclass(frozen=True)
+class IncomingCall:
+    """A call another peer makes to us through the grid (message 12).
+
+    Layout from opensdg_java's control_protocol.proto, as soundvibe/ha-danfoss
+    (Apache-2.0) reads it for the iOS app.
+    """
+
+    call_id: int | None
+    peer_id: str
+    protocol: str
+    host: str
+    port: int
+    tunnel_id: bytes
+
+    @classmethod
+    def decode(cls, body: bytes) -> IncomingCall:
+        """Raises ValueError only when the message itself is garbled."""
+        fields = proto.decode(body)
+        peer = _message(fields.get(2))
+        endpoint = _message(peer.get(4))
+        call_id, port, tunnel_id = fields.get(1), endpoint.get(2), peer.get(5)
+        return cls(
+            call_id=call_id if isinstance(call_id, int) else None,
+            peer_id=_text(peer.get(3)).strip().lower(),
+            protocol=_text(fields.get(3)),
+            host=_text(endpoint.get(1)),
+            port=port if isinstance(port, int) and 0 < port < 65536 else 0,
+            tunnel_id=tunnel_id if isinstance(tunnel_id, bytes) else b"",
+        )
+
+    @property
+    def reachable(self) -> bool:
+        """Whether the call says which relay to join."""
+        return bool(self.host and self.port and self.tunnel_id)
 
 
 async def _lookup(hostname: str) -> list[str]:
@@ -157,6 +222,11 @@ class Grid:
         self.incoming_calls: list[tuple[str, str]] = []
         # Why each attempt of the last fetch_house_config failed
         self.config_errors: list[str] = []
+        # Calls waiting for an answer while pairing; None = not accepting calls
+        self._calls: asyncio.Queue[IncomingCall] | None = None
+        self._pairings_seq = 0
+        # Whether the last fetch_house_config sent its request to the app
+        self._config_request_sent = False
 
     @property
     def peer_id(self) -> bytes:
@@ -215,6 +285,8 @@ class Grid:
             if task is not asyncio.current_task():
                 task.cancel()
         self._tasks = []
+        # Nobody left to answer the calls still waiting
+        self._calls = None
         if self._tunnel:
             self._tunnel.close()
             self._tunnel = None
@@ -228,6 +300,42 @@ class Grid:
         await self.close()
         if self._on_disconnect:
             self._on_disconnect()
+
+    async def register_pairings(self, peer_ids: list[bytes]) -> None:
+        """Tell the grid which peers may call us (message 22).
+
+        The grid forwards a call only from a peer on this list, and the iOS
+        app delivers the house by calling us right after pairing. The whole
+        list goes each time, numbered per connection.
+        """
+        fields: list[tuple[int, int, Any]] = [(1, proto.VARINT, self._pairings_seq)]
+        fields += [(2, proto.LENGTH, peer_id) for peer_id in peer_ids]
+        self._pairings_seq += 1
+        await self._send(MSG_PAIRINGS, proto.encode(fields))
+
+    async def _reply_to_call(self, call: IncomingCall, accept: bool) -> None:
+        assert call.call_id is not None
+        reply = proto.encode([(1, proto.VARINT, call.call_id), (2, proto.VARINT, int(accept))])
+        await self._send(MSG_INCOMING_CALL_REPLY, reply)
+        _LOGGER.debug(
+            "%s the call from %s… (%s)",
+            "Accepted" if accept else "Refused",
+            call.peer_id[:8],
+            call.protocol,
+        )
+
+    def _start_accepting_calls(self) -> None:
+        if self._calls is None:
+            self._calls = asyncio.Queue(MAX_PENDING_CALLS)
+
+    async def _stop_accepting_calls(self) -> None:
+        """Refuse the calls still waiting, so callers get an answer instead of a timeout."""
+        calls, self._calls = self._calls, None
+        while calls is not None and not calls.empty():
+            try:
+                await self._reply_to_call(calls.get_nowait(), accept=False)
+            except (OSError, SDGError):
+                return  # The grid is gone: nobody to answer
 
     async def _send(self, msg_type: int, body: bytes) -> None:
         if not self._tunnel:
@@ -330,28 +438,27 @@ class Grid:
             if future and not future.done():
                 future.set_result(fields)
         elif msg_type == MSG_INCOMING_CALL:
-            # Someone (normally the phone during pairing) calls us. OpenSDG
-            # refuses such calls, but opensdg_java, which pairs fine with
-            # the iOS app, ignores them without a reply. Do the same, and
-            # note the call so a failed pairing can report it (issue #2).
-            fields = proto.decode(body)
-            # Fields of the wrong wire type are garbled too: only text is read
-            # (bytes() of a number would allocate that many bytes)
-            peer_id = protocol = ""
-            details = fields.get(2)
-            if isinstance(details, bytes):
-                try:
-                    peer = proto.decode(details).get(3)
-                except ValueError:
-                    peer = None
-                if isinstance(peer, bytes):
-                    peer_id = peer.decode(errors="replace")
-            if isinstance(fields.get(3), bytes):
-                protocol = fields[3].decode(errors="replace")
-            self.incoming_calls.append((peer_id, protocol))
-            _LOGGER.info(
-                "Incoming call from %s… with protocol %s, ignored", peer_id[:8], protocol
-            )
+            # Someone (normally the phone during pairing) calls us
+            call = IncomingCall.decode(body)
+            self.incoming_calls.append((call.peer_id, call.protocol))
+            if self._calls is None:
+                # Not pairing: no reply, like opensdg_java
+                _LOGGER.info(
+                    "Incoming call from %s… with protocol %s, ignored",
+                    call.peer_id[:8],
+                    call.protocol,
+                )
+                return
+            if call.call_id is None:
+                _LOGGER.debug("Dropping an incoming call without an id: %s", body.hex())
+                return
+            _LOGGER.debug("Incoming call from %s… (%s)", call.peer_id[:8], call.protocol)
+            try:
+                self._calls.put_nowait(call)
+            except asyncio.QueueFull:
+                await self._reply_to_call(call, accept=False)
+        elif msg_type == MSG_PAIRINGS_REPLY:
+            _LOGGER.debug("The grid confirmed the list of pairings")
         else:
             _LOGGER.debug("Unhandled grid message %s: %s", msg_type, body.hex())
 
