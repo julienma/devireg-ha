@@ -204,7 +204,10 @@ Right after pairing, the client calls the phone with `dominion-configuration-1.0
   on `dominion-configuration-1.0`, about 20 ms after the pairing result, which the grid forwards
   only because the client registered the phone with `PAIRINGS` (22) before the challenge. The
   client sends the same request on that call. **[ref][fork]** (soundvibe/ha-danfoss; upstream
-  `4fe0086`)
+  `4fe0086`) **[obs]** 2026-12-19: the iOS app called back about 10 ms after the pairing result
+  and the house arrived over its call in under a second, from the paired phone's key.
+- Pairing again with a key already paired (Reconfigure) adds no user: the thermostats keep the key
+  in its slot, under its old name, and `MDG_PAIRING_COUNT` does not change. **[obs]** 2026-12-19
 - Both ways run at once, the first to deliver the house wins, within 60 s in total; the app's call
   must come within 30 s and from the paired phone's key. The announced size is capped at 1 MiB; a
   reply longer than announced is refused. **[fork]**
@@ -381,7 +384,9 @@ fields are at `base + 5 × n` for slots 0–9; `WIFI_SCAN_*_n` at `base + n`; th
 the slots are not regular (slot 0 = 30476 / 30477, slots 2–9 = 30478 … 30493 in pairs, slot 1 = 30494 /
 30495). "Fork": *decoded* (with the type used), *written* (sent by an entity or a mode change; a code
 can be both), *named* (known, not decoded), *ignored on receive*, or empty (unknown to the fork, logged
-once at debug).
+once at debug). Thermostats push their saved Wi-Fi networks with the key in clear (`WIFI_CONNECT_KEY`)
+and their pairings: the debug log shows the header of the WIFI and MDG codes the fork does not decode,
+not their payload ("[n bytes hidden]").
 
 | Class | Code | Name | Binding notes (length, type, meaning) | Fork | Observed (2026-12) |
 |---|---|---|---|---|---|

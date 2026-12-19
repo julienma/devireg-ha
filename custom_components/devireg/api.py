@@ -671,7 +671,11 @@ class Thermostat:
             try:
                 known = Code(code)
             except ValueError:
-                self._log_once(code, f"unknown code {code} (class {msg_class})", payload)
+                self._log_once(
+                    code,
+                    f"unknown code {code} (class {msg_class})",
+                    dominion.loggable_payload(msg_class, code, payload),
+                )
                 continue
             if known is Code.SYSTEM_TIME:
                 # Pushed every second: measure the drift, do not update entities
@@ -681,7 +685,11 @@ class Thermostat:
                 continue
             if known not in dominion.CODE_INFO:
                 # Named but not used
-                self._log_once(code, f"{known.name}, not decoded", payload)
+                self._log_once(
+                    code,
+                    f"{known.name}, not decoded",
+                    dominion.loggable_payload(msg_class, code, payload),
+                )
                 continue
             kind = dominion.CODE_INFO[known][1]
             try:
@@ -701,7 +709,7 @@ class Thermostat:
         if changed:
             # Thermostats also push their clock and other codes every second;
             # only log messages that changed something
-            _LOGGER.debug("Thermostat %s sent %s", self.name, data.hex())
+            _LOGGER.debug("Thermostat %s sent %s", self.name, dominion.loggable(data))
             self._house.notify(self)
         if got_state:
             self._wake_state_waiters(self.control_state)
@@ -717,11 +725,11 @@ class Thermostat:
                 waiting.append((mode, before, waiter))
         self._state_waiters = waiting
 
-    def _log_once(self, code: int, what: str, payload: bytes) -> None:
+    def _log_once(self, code: int, what: str, shown: str) -> None:
         """Log a code we do not decode once: visible for protocol work, without the noise."""
         if code not in self._unknown_codes:
             self._unknown_codes.add(code)
-            _LOGGER.debug("Thermostat %s sent %s: %s", self.name, what, payload.hex())
+            _LOGGER.debug("Thermostat %s sent %s: %s", self.name, what, shown)
 
     def _check_clock(self, payload: bytes) -> None:
         try:

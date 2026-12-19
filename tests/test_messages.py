@@ -98,3 +98,23 @@ async def test_named_codes_we_do_not_use_are_logged_once_by_name(socket_enabled,
         await _wait_for_messages(t, received + 3)
         lines = [r.getMessage() for r in caplog.records if "NVM_RUNTIME_STATS" in r.getMessage()]
         assert len(lines) == 1
+
+
+# Seen on hardware in class WIFI: the saved Wi-Fi password (made up here)
+WIFI_SECRET = b"\x18correct-horse-battery-sta"
+WIFI_PASSWORD = bytes([MsgClass.WIFI]) + (29770).to_bytes(2, "little") + bytes([len(WIFI_SECRET)])
+WIFI_PASSWORD += WIFI_SECRET
+
+
+async def test_wifi_and_pairing_values_are_not_logged(socket_enabled, caplog) -> None:
+    """Debug logs get shared in issues: no Wi-Fi password, network name or paired key in them."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    async with _connected_house() as (_house, thermostat, t):
+        received = t.messages_received
+        reading = _packet(Code.HEATING_TEMPERATURE_ROOM, (2150).to_bytes(2, "little"))
+        await thermostat.push(WIFI_PASSWORD + reading)
+        await _wait_for_messages(t, received + 1)
+        logged = caplog.text
+        assert WIFI_SECRET.hex() not in logged
+        assert f"unknown code 29770 (class 2): [{len(WIFI_SECRET)} bytes hidden]" in logged
+        assert reading.hex() in logged  # the rest of the message is still there

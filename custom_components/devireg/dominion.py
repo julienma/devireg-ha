@@ -247,6 +247,31 @@ def iter_packets(data: bytes) -> Iterator[tuple[int, int, bytes]]:
         pos = end
 
 
+# Thermostats push their saved Wi-Fi networks and passwords, and their
+# pairings, in these classes: kept out of debug logs, which get shared
+_PRIVATE_CLASSES = frozenset({MsgClass.WIFI, MsgClass.MDG})
+
+
+def loggable_payload(msg_class: int, code: int, payload: bytes) -> str:
+    """A payload for the debug log: hidden if it may hold a password or a peer key."""
+    if msg_class in _PRIVATE_CLASSES and code not in CODE_INFO:
+        return f"[{len(payload)} bytes hidden]"
+    return payload.hex()
+
+
+def loggable(data: bytes) -> str:
+    """Received data for the debug log, as hex, with private payloads hidden."""
+    parts = []
+    pos = 0
+    for msg_class, code, payload in iter_packets(data):
+        parts.append(data[pos : pos + HEADER_SIZE].hex())
+        parts.append(loggable_payload(msg_class, code, payload))
+        pos += HEADER_SIZE + len(payload)
+    if pos < len(data):
+        parts.append(f"[{len(data) - pos} trailing bytes hidden]")
+    return "".join(parts)
+
+
 def decode_value(kind: str, payload: bytes) -> Any:
     """Decode a payload of a known type."""
     if kind == DECIMAL:
