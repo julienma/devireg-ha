@@ -167,7 +167,8 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            loaded = entry.state is ConfigEntryState.LOADED
+            # A house waiting to retry its setup would connect mid-pairing: stop it too
+            loaded = entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
             updated = False
             if loaded:
                 # Same key: the house's own grid connection could get the app's
@@ -182,8 +183,11 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     if reason := self._reconfigure_refusal(entry, result.rooms):
                         return self.async_abort(reason=reason)
+                    # The title follows the house name unless the user renamed it
+                    renamed = entry.title != entry.data.get(CONF_HOUSE_NAME)
                     self.hass.config_entries.async_update_entry(
                         entry,
+                        title=entry.title if renamed else result.house_name,
                         data={
                             **entry.data,
                             CONF_HOUSE_NAME: result.house_name,

@@ -319,6 +319,26 @@ async def test_call_from_another_key_is_rejected(socket_enabled, monkeypatch, ca
         await grid.stop()
 
 
+async def test_a_failed_app_call_does_not_block_the_next(socket_enabled, monkeypatch, caplog) -> None:
+    """The app's first call fails (another key); its second call still delivers the house."""
+    from custom_components.devireg.api import pair
+
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    phone = FakeIPhone(HOUSE)
+    phone.bad_first_call = True
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=5)
+    try:
+        result = await pair("123-456-789", "HA", servers)
+        assert result.house_name == "Flat"
+        assert [(reply[1], reply[2]) for reply in grid.call_replies] == [(9, 1), (10, 1)]
+        assert "did not come from the paired phone" in caplog.text
+        assert "House received over the app's call" in caplog.text
+    finally:
+        await grid.stop()
+
+
 async def test_pair_reports_a_silent_app(socket_enabled, monkeypatch, caplog) -> None:
     """The app took our request, never answered and never called: app_refused, not a timeout."""
     from custom_components.devireg.api import AppClosedConnection, pair

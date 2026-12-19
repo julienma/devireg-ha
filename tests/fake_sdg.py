@@ -346,6 +346,10 @@ class FakeIPhone(FakePhone):
         self.caller = FakeCaller(caller_keypair or self.keypair)
         self.stall = False
         self.answered = asyncio.Event()
+        # The first call comes from a key that is not the paired one, then the
+        # app calls again (the fake grid sends a second call)
+        self.bad_first_call = False
+        self.callbacks = 0
 
     @property
     def redy(self) -> bytes | None:
@@ -364,6 +368,11 @@ class FakeIPhone(FakePhone):
     @tolerate_hang_ups
     async def handle_callback(self, reader, writer) -> None:
         """The relay end of the app's own call to us."""
+        self.callbacks += 1
+        if self.bad_first_call and self.callbacks == 1:
+            await FakeCaller().connect(reader, writer)
+            writer.close()
+            return
         try:
             if not await self.caller.connect(reader, writer) or self.caller.redy != b"\x00":
                 return
@@ -432,6 +441,11 @@ class FakeGrid:
         await self.client_tunnel.send(
             incoming_call(9, self.thermostat.peer_id, port=self.callback_port)
         )
+        if self.thermostat.bad_first_call:
+            await asyncio.sleep(0.2)  # the app tries again a little later
+            await self.client_tunnel.send(
+                incoming_call(10, self.thermostat.peer_id, port=self.callback_port)
+            )
 
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:

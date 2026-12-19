@@ -505,10 +505,12 @@ class Grid:
         protocol: str,
         timeout: float = DEFAULT_TIMEOUT,
         verify_peer: bool = True,
+        close_on_timeout: bool = True,
     ) -> Tunnel:
         """Open a tunnel to a peer (thermostat or phone).
 
         With verify_peer, the key the peer presents must equal peer_id.
+        Without close_on_timeout, an unanswered call leaves the grid open.
         """
         try:
             host, port, tunnel_id = await self._request(
@@ -520,8 +522,9 @@ class Grid:
             # Even a refusal comes back within milliseconds: no answer at all
             # means the grid connection is dead, so do not keep reusing it.
             # (Pairing is different: a wrong code also goes unanswered.)
-            _LOGGER.info("Grid server %s did not answer a call, closing", self._host())
-            await self._lost()
+            if close_on_timeout:
+                _LOGGER.info("Grid server %s did not answer a call, closing", self._host())
+                await self._lost()
             raise
         tunnel = await Tunnel.open(
             host, port, self._pk, self._sk, grid=False, tunnel_id=tunnel_id, timeout=timeout
@@ -639,9 +642,30 @@ class Grid:
         raise our_err
 
     async def _fetch_from_app_call(self, phone_id: bytes, user_name: str) -> dict[str, Any]:
-        """Wait for the app to call us on the configuration protocol, then ask it."""
+        """Wait for the app to call us on the configuration protocol, then ask it.
+
+        Each accepted call gets a fresh tunnel, so a failed one does not block
+        the next. When no call comes in time after one failed, its error is raised.
+        """
         expected = phone_id.hex()
-        async with asyncio.timeout(INCOMING_CALL_TIMEOUT):
+        give_up = asyncio.get_running_loop().time() + INCOMING_CALL_TIMEOUT
+        last_err: Exception | None = None
+        while True:
+            try:
+                call = await self._next_app_call(expected, give_up)
+            except TimeoutError:
+                if last_err is not None:
+                    raise last_err from None
+                raise
+            try:
+                return await self._take_app_call(call, phone_id, user_name)
+            except (OSError, SDGError) as err:
+                last_err = err
+                _LOGGER.debug("The app's call failed: %s", err)
+
+    async def _next_app_call(self, expected: str, give_up: float) -> IncomingCall:
+        """Accept the next call from the paired phone on the configuration protocol."""
+        async with asyncio.timeout_at(give_up):
             while True:
                 calls = self._calls
                 if calls is None:
@@ -654,9 +678,21 @@ class Grid:
                 )
                 await self._reply_to_call(call, accept=accept)
                 if accept:
-                    break
+                    return call
+
+    async def _take_app_call(
+        self, call: IncomingCall, phone_id: bytes, user_name: str
+    ) -> dict[str, Any]:
+        """Join an accepted call and ask the app for the house."""
+        expected = phone_id.hex()
         _LOGGER.debug("Relay for the app's call is %s:%s", call.host, call.port)
-        tunnel = await Tunnel.accept(call.host, call.port, self._pk, self._sk, call.tunnel_id)
+        try:
+            tunnel = await Tunnel.accept(
+                call.host, call.port, self._pk, self._sk, call.tunnel_id
+            )
+        except TimeoutError as err:
+            # Not "the app did not call back": it did, the relay or handshake stalled
+            raise SDGError("Timed out joining the app's call") from err
         try:
             # Upstream saw the iOS app present another key on our call to it
             # (issue #1); this key is authenticated by the caller's VOCH
@@ -715,7 +751,11 @@ class Grid:
         # (issue #1), so it cannot be checked like a thermostat. The pairing
         # itself was verified with the OTP.
         tunnel = await self.connect_to_peer(
-            phone_id, PROTOCOL_CONFIGURATION, verify_peer=False
+            phone_id,
+            PROTOCOL_CONFIGURATION,
+            verify_peer=False,
+            # The app's call to us comes over the same grid: keep it open
+            close_on_timeout=False,
         )
         try:
             return await self._request_house(tunnel, user_name)

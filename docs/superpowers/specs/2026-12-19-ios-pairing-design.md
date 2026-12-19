@@ -102,7 +102,8 @@ on the relay given in the call:
 - Form: the code from the app, and the name Home Assistant shows in the app (default "Home
   Assistant", as when pairing).
 - Pairs with **the entry's key**, not a new one, through the same path as pairing (iOS and Android).
-- **The house's connection is stopped during the pairing**: with the same key, two grid connections
+- **The house's connection is stopped during the pairing** (also a house waiting to retry its
+  setup, which would otherwise connect mid-pairing): with the same key, two grid connections
   would share one identity, and the iPhone's call or the registration could reach the other one.
   The thermostats are unavailable for under a minute. The connection is started again afterwards,
   whether the pairing succeeded or failed.
@@ -110,7 +111,7 @@ on the relay given in the call:
   - at least one thermostat in common with the entry, else abort `wrong_house`;
   - no thermostat already in *another* entry, else abort `already_configured`.
 - Then the entry's thermostat list and house name are replaced and the entry reloads. Its title
-  stays as it is (the user may have renamed it).
+  follows the new house name, unless the user renamed the entry.
 - A new thermostat appears with its entities; one no longer in the house stays, unavailable (see
   below).
 - Errors as for pairing (invalid code, app refused / did not answer, cannot connect, no
@@ -136,7 +137,7 @@ on the relay given in the call:
 - The 60 s limit holds when the app never calls; `PeerSilent` maps to `app_refused`.
 - Chunked reply: too big, zero, a chunk too long, cut short.
 - `Tunnel.send` over 65,501 bytes.
-- Reconfigure: keeps the key, replaces the rooms and house name, keeps the title, reloads; the
+- Reconfigure: keeps the key, replaces the rooms and house name, keeps a renamed title, reloads; the
   connection is stopped then started again, also on failure; `wrong_house`; `already_configured`.
 - Device removal: allowed for a thermostat gone from the list, refused for one in it.
 

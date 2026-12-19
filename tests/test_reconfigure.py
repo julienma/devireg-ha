@@ -27,10 +27,15 @@ BATH, KITCHEN, OFFICE = "ab" * 32, "cd" * 32, "ef" * 32
 USER_INPUT = {"otp": "123-456-789", "user_name": "HA"}
 
 
-def make_entry(hass: HomeAssistant, rooms: list[str] = [BATH, KITCHEN], key: bytes = KEY):  # noqa: B006
+def make_entry(
+    hass: HomeAssistant,
+    rooms: list[str] = [BATH, KITCHEN],  # noqa: B006
+    key: bytes = KEY,
+    title: str = "My house",
+):
     entry = MockConfigEntry(
         domain=DOMAIN,
-        title="My house",
+        title=title,
         unique_id=public_key(key).hex(),
         data={
             CONF_PRIVATE_KEY: key.hex(),
@@ -92,6 +97,15 @@ async def test_reconfigure_refreshes_the_rooms_with_the_same_key(hass: HomeAssis
     assert entry.data[CONF_PRIVATE_KEY] == KEY.hex()
     assert entry.data[CONF_HOUSE_NAME] == "Flat 2"
     assert [room[CONF_PEER_ID] for room in entry.data[CONF_ROOMS]] == [BATH, KITCHEN, OFFICE]
+
+
+async def test_the_title_follows_the_house_name_unless_renamed(hass: HomeAssistant) -> None:
+    entry = make_entry(hass, title="Flat")
+    setup, unload = patched_setup()
+    with setup, unload:
+        result = await reconfigure(hass, entry, return_value=house(BATH))
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.title == "Flat 2"
 
 
 async def test_a_failed_pairing_starts_the_house_again(hass: HomeAssistant) -> None:
