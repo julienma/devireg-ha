@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import os
 
-from nacl.bindings import crypto_secretbox
+from nacl.bindings import crypto_box_keypair, crypto_secretbox
 import pytest
 
 from custom_components.devireg import dominion
 from custom_components.devireg.api import DeviRegHouse, Room
 from custom_components.devireg.dominion import Code, ControlState
 from custom_components.devireg.sdg import (
+    ConnectionClosed,
     Grid,
     ProtocolError,
     generate_private_key,
@@ -19,8 +22,9 @@ from custom_components.devireg.sdg import (
     proto,
 )
 from custom_components.devireg.sdg.crypto import xsalsa20_xor
+from custom_components.devireg.sdg.grid import MAX_HOUSE_SIZE
 
-from .fake_sdg import FakeGrid, FakePhone, FakeThermostat
+from .fake_sdg import FakeGrid, FakeIPhone, FakePhone, FakeThermostat
 
 
 def test_xsalsa20_matches_libsodium() -> None:
@@ -140,14 +144,28 @@ async def test_connect_to_peer_rejects_wrong_key(socket_enabled) -> None:
 HOUSE = {"houseName": "Flat", "rooms": [{"peerId": "AB" * 32, "roomName": "Bath"}]}
 
 
-def _fake_pairing(monkeypatch, phone: FakePhone) -> None:
+def _fake_pairing(
+    monkeypatch,
+    phone: FakePhone,
+    *,
+    register: bool = True,
+    incoming_timeout: float = 0.3,
+    config_timeout: float = 60,
+) -> None:
     """Skip the OTP step and the waits between config attempts."""
 
     async def paired(self, otp, timeout=60):
-        return bytes.fromhex(phone.peer_id)
+        # What pair_remote does around the OTP exchange
+        phone_id = bytes.fromhex(phone.peer_id)
+        if register:
+            self._start_accepting_calls()
+            await self.register_pairings([phone_id])
+        return phone_id
 
     monkeypatch.setattr(Grid, "pair_remote", paired)
     monkeypatch.setattr(grid_module, "CONFIG_RETRY_DELAYS", (0, 0, 0, 0))
+    monkeypatch.setattr(grid_module, "INCOMING_CALL_TIMEOUT", incoming_timeout)
+    monkeypatch.setattr(grid_module, "CONFIG_TIMEOUT", config_timeout)
 
 
 async def test_pair_retries_when_the_app_hangs_up(socket_enabled, monkeypatch) -> None:
@@ -205,24 +223,136 @@ async def test_pair_gives_up_when_the_relay_always_refuses(socket_enabled, monke
         await grid.stop()
 
 
-async def test_incoming_call_is_ignored_and_reported(socket_enabled, monkeypatch, caplog) -> None:
-    """A call from the app is not refused, and shows up in the failure log."""
+async def test_unexpected_call_is_refused_and_reported(socket_enabled, monkeypatch, caplog) -> None:
+    """While pairing, a call that is not the phone on the configuration protocol is refused."""
     from custom_components.devireg.api import AppClosedConnection, pair
 
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
     phone = FakePhone()
     grid = FakeGrid(phone)
-    grid.call_back_protocol = "dominion-configuration-1.0"
+    grid.call_back_protocol = "dominion-1.0"
     servers = await grid.start()
     _fake_pairing(monkeypatch, phone)
     try:
         with pytest.raises(AppClosedConnection):
             await pair("123-456-789", "HA", servers)
-        assert grid.call_replies == []
-        assert "Incoming call from " + phone.peer_id[:8] in caplog.text
+        assert grid.call_replies and all(reply[2] == 0 for reply in grid.call_replies)
         summary = [r.getMessage() for r in caplog.records if "Fetching the house failed" in r.getMessage()]
         assert len(summary) == 1
         assert "Peer closed the connection" in summary[0]
-        assert f"{phone.peer_id[:8]}… (dominion-configuration-1.0)" in summary[0]
+        assert "The app did not call back" in summary[0]
+        assert f"{phone.peer_id[:8]}… (dominion-1.0)" in summary[0]
+    finally:
+        await grid.stop()
+
+
+async def test_iphone_pairs_by_calling_us(socket_enabled, monkeypatch, caplog) -> None:
+    """The iOS app hangs up on our call and calls us instead; we accept it and get the house."""
+    from custom_components.devireg.api import pair
+
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    phone = FakeIPhone(HOUSE)
+    grid = FakeGrid(phone)
+    grid.stranger_calls_first = True
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=5)
+    try:
+        result = await pair("123-456-789", "HA", servers)
+        assert result.house_name == "Flat"
+        assert [room.peer_id for room in result.rooms] == ["ab" * 32]
+        assert phone.redy == b"\x00"
+        assert grid.pairings == [[bytes.fromhex(phone.peer_id)]]
+        # The stranger refused, the phone accepted
+        assert [(reply[1], reply[2]) for reply in grid.call_replies] == [(8, 0), (9, 1)]
+        assert json.loads(phone.received[-1])["phoneName"] == "HA"
+        assert "House received over the app's call" in caplog.text
+    finally:
+        await grid.stop()
+
+
+async def test_iphone_without_registration_fails(socket_enabled, monkeypatch) -> None:
+    """Without registering the phone the grid never passes its call on: the failure before."""
+    from custom_components.devireg.api import AppClosedConnection, pair
+
+    phone = FakeIPhone(HOUSE)
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, register=False)
+    try:
+        with pytest.raises(AppClosedConnection):
+            await pair("123-456-789", "HA", servers)
+        assert grid.pairings == []
+        assert phone.redy is None
+    finally:
+        await grid.stop()
+
+
+async def test_android_still_pairs_over_our_call(socket_enabled, monkeypatch, caplog) -> None:
+    from custom_components.devireg.api import pair
+
+    caplog.set_level(logging.DEBUG, logger="custom_components.devireg")
+    phone = FakePhone(HOUSE)
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=5)
+    try:
+        result = await pair("123-456-789", "HA", servers)
+        assert result.house_name == "Flat"
+        assert "House received over our call" in caplog.text
+    finally:
+        await grid.stop()
+
+
+async def test_call_from_another_key_is_rejected(socket_enabled, monkeypatch, caplog) -> None:
+    """The caller's authenticated key must be the paired phone's."""
+    from custom_components.devireg.api import AppClosedConnection, pair
+
+    phone = FakeIPhone(HOUSE, caller_keypair=crypto_box_keypair())
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=5)
+    try:
+        with pytest.raises(AppClosedConnection):
+            await pair("123-456-789", "HA", servers)
+        assert "did not come from the paired phone" in caplog.text
+    finally:
+        await grid.stop()
+
+
+async def test_pair_reports_a_silent_app(socket_enabled, monkeypatch, caplog) -> None:
+    """The app took our request, never answered and never called: app_refused, not a timeout."""
+    from custom_components.devireg.api import AppClosedConnection, pair
+
+    phone = FakePhone()
+    phone.silent = True
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=0.2, config_timeout=0.6)
+    try:
+        with pytest.raises(AppClosedConnection, match="No answer from the app"):
+            await pair("123-456-789", "HA", servers)
+        assert len(phone.received) == 1
+        assert "The app did not call back" in caplog.text
+    finally:
+        await grid.stop()
+
+
+async def test_a_stalling_app_keeps_the_overall_limit(socket_enabled, monkeypatch) -> None:
+    """An app that accepts our side of its call and goes quiet cannot stretch the limit."""
+    from custom_components.devireg.api import AppClosedConnection, pair
+
+    phone = FakeIPhone(HOUSE)
+    phone.stall = True
+    grid = FakeGrid(phone)
+    servers = await grid.start()
+    _fake_pairing(monkeypatch, phone, incoming_timeout=5, config_timeout=1)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        with pytest.raises(AppClosedConnection):
+            await pair("123-456-789", "HA", servers)
+        assert loop.time() - started < 1.5
+        assert phone.redy == b"\x00"
     finally:
         await grid.stop()
 
@@ -258,3 +388,47 @@ def test_measured_temperatures_round_half_up(hundredths: int, shown: float) -> N
     thermostat = house.thermostats["ab" * 32]
     thermostat.values[Code.HEATING_TEMPERATURE_ROOM] = hundredths / 100
     assert thermostat.measured(Code.HEATING_TEMPERATURE_ROOM) == shown
+
+
+class ScriptedTunnel:
+    """Stands in for a tunnel to the phone: hands out packets, then the phone hangs up."""
+
+    def __init__(self, *packets: bytes) -> None:
+        self.packets = list(packets)
+        self.sent: list[bytes] = []
+
+    async def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    async def recv(self) -> bytes:
+        if not self.packets:
+            raise ConnectionClosed("Peer closed the connection")
+        return self.packets.pop(0)
+
+
+def _header(total: int) -> bytes:
+    return bytes(4) + total.to_bytes(4, "little")
+
+
+async def test_house_in_chunks_after_a_bare_header() -> None:
+    body = json.dumps(HOUSE).encode()
+    tunnel = ScriptedTunnel(_header(len(body)), body[:5], body[5:])
+    assert await Grid(generate_private_key())._request_house(tunnel, "HA") == HOUSE
+
+
+@pytest.mark.parametrize(
+    ("packets", "error"),
+    [
+        ((_header(0),), ProtocolError),
+        ((_header(MAX_HOUSE_SIZE + 1),), ProtocolError),
+        ((_header(5) + b"123456",), ProtocolError),
+        ((_header(5) + b"12", b"3456"), ProtocolError),
+        ((_header(10) + b"12345",), ConnectionClosed),
+        ((b"not json",), ProtocolError),
+        ((b"[1, 2]",), ProtocolError),
+    ],
+    ids=["zero", "too-big", "longer", "longer-chunk", "cut-short", "not-json", "not-object"],
+)
+async def test_house_reply_is_checked(packets: tuple[bytes, ...], error: type[Exception]) -> None:
+    with pytest.raises(error):
+        await Grid(generate_private_key())._request_house(ScriptedTunnel(*packets), "HA")

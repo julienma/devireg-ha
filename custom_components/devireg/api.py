@@ -17,7 +17,14 @@ from typing import Any
 
 from . import dominion, schedule
 from .dominion import Code, ControlMode, ControlState
-from .sdg import ConnectionClosed, ConnectionRefused, Grid, SDGError, generate_private_key
+from .sdg import (
+    ConnectionClosed,
+    ConnectionRefused,
+    Grid,
+    PeerSilent,
+    SDGError,
+    generate_private_key,
+)
 from .sdg.grid import PROTOCOL_DOMINION
 
 _LOGGER = logging.getLogger(__name__)
@@ -328,7 +335,7 @@ async def pair(
             raise InvalidOtp(str(err)) from err
         try:
             config = await grid.fetch_house_config(phone_id, user_name)
-        except (ConnectionClosed, ConnectionRefused) as err:
+        except (ConnectionClosed, ConnectionRefused, PeerSilent) as err:
             _log_config_failure(grid)
             raise AppClosedConnection(
                 f"The DEVIsmart app did not send the house: {err}"

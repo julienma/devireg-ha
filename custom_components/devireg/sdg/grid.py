@@ -12,13 +12,20 @@ import os
 import random
 import socket
 import time
-from typing import Any
+from typing import Any, NoReturn
 
 from nacl.bindings import crypto_scalarmult, crypto_scalarmult_base
 
 from . import proto
 from .crypto import xsalsa20_xor
-from .errors import ConnectionClosed, ConnectionRefused, PairingFailed, ProtocolError, SDGError
+from .errors import (
+    ConnectionClosed,
+    ConnectionRefused,
+    PairingFailed,
+    PeerSilent,
+    ProtocolError,
+    SDGError,
+)
 from .tunnel import DEFAULT_TIMEOUT, PROTOCOL_VERSION_MAJOR, PROTOCOL_VERSION_MINOR, Tunnel
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,6 +84,8 @@ CONFIG_TIMEOUT = 60
 INCOMING_CALL_TIMEOUT = 30
 # Calls kept waiting while pairing; any beyond are refused
 MAX_PENDING_CALLS = 4
+# The largest house the app may announce; a real one is a few kilobytes
+MAX_HOUSE_SIZE = 1 << 20
 
 
 # Servers found by DNS that are not built in, already logged once
@@ -543,7 +552,14 @@ class Grid:
         tunnel = await Tunnel.open(
             host, port, self._pk, self._sk, grid=False, tunnel_id=tunnel_id
         )
+        paired = False
         try:
+            # The iOS app calls us right after the pairing result, and the grid
+            # passes the call on only if the phone is on our list of pairings:
+            # register it now, before the challenge
+            self._start_accepting_calls()
+            await self.register_pairings([tunnel.remote_key])
+            _LOGGER.debug("Registered the phone with the grid")
             async with asyncio.timeout(timeout):
                 expected: bytes | None = None
                 while True:
@@ -558,25 +574,116 @@ class Grid:
                     elif data[0] == MSG_PAIRING_RESULT:
                         if expected is None or data[1:33] != expected:
                             raise PairingFailed("Pairing verification failed")
+                        paired = True
                         return tunnel.remote_key
         finally:
             tunnel.close()
+            if not paired:
+                await self._stop_accepting_calls()
 
     async def fetch_house_config(
-        self, phone_id: bytes, user_name: str, timeout: float = 60
+        self, phone_id: bytes, user_name: str, timeout: float | None = None
     ) -> dict[str, Any]:
-        """Ask the paired phone to share its house configuration.
+        """Get the house from the phone we just paired with.
 
-        Retried when the relay refuses the call or the app hangs up, all
-        within the overall timeout. The last such error is raised if every
-        attempt fails.
+        The Android app waits for us to call it; the iOS app calls us instead.
+        Both ways run at once within the overall timeout (CONFIG_TIMEOUT), and
+        the first to deliver the house wins. If both fail, the error of our own
+        call is raised, or PeerSilent when the app took a request and never
+        answered.
         """
-        attempts = len(CONFIG_RETRY_DELAYS) + 1
-        deadline = asyncio.get_running_loop().time() + timeout
-        last_err: SDGError | None = None
+        if timeout is None:
+            timeout = CONFIG_TIMEOUT
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
         self.config_errors = []
+        self._config_request_sent = False
+        self._start_accepting_calls()
+        ours = loop.create_task(self._fetch_by_calling(phone_id, user_name, deadline))
+        theirs = loop.create_task(self._fetch_from_app_call(phone_id, user_name))
+        try:
+            async with asyncio.timeout_at(deadline):
+                pending = {ours, theirs}
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for task in done:
+                        if task.exception() is None:
+                            _LOGGER.debug(
+                                "House received over %s",
+                                "our call" if task is ours else "the app's call",
+                            )
+                            return task.result()
+        except TimeoutError:
+            pass  # Each way's own outcome says what to report
+        finally:
+            for task in (ours, theirs):
+                task.cancel()
+            await asyncio.gather(ours, theirs, return_exceptions=True)
+            await self._stop_accepting_calls()
+        self._raise_fetch_failure(ours, theirs)
+
+    def _raise_fetch_failure(self, ours: asyncio.Task, theirs: asyncio.Task) -> NoReturn:
+        """Raise the error to report when neither way delivered the house."""
+        their_err = None if theirs.cancelled() else theirs.exception()
+        if isinstance(their_err, TimeoutError):
+            self.config_errors.append("The app did not call back")
+        elif their_err is not None:
+            self.config_errors.append(f"The app's call failed: {their_err}")
+        our_err = None if ours.cancelled() else ours.exception()
+        if (our_err is None or isinstance(our_err, TimeoutError)) and self._config_request_sent:
+            raise PeerSilent("No answer from the app")
+        if our_err is None:
+            raise TimeoutError("Timed out fetching the house configuration")
+        raise our_err
+
+    async def _fetch_from_app_call(self, phone_id: bytes, user_name: str) -> dict[str, Any]:
+        """Wait for the app to call us on the configuration protocol, then ask it."""
+        expected = phone_id.hex()
+        async with asyncio.timeout(INCOMING_CALL_TIMEOUT):
+            while True:
+                calls = self._calls
+                if calls is None:
+                    raise SDGError("Not accepting calls")
+                call = await calls.get()
+                accept = (
+                    call.protocol == PROTOCOL_CONFIGURATION
+                    and call.peer_id == expected
+                    and call.reachable
+                )
+                await self._reply_to_call(call, accept=accept)
+                if accept:
+                    break
+        _LOGGER.debug("Relay for the app's call is %s:%s", call.host, call.port)
+        tunnel = await Tunnel.accept(call.host, call.port, self._pk, self._sk, call.tunnel_id)
+        try:
+            # Upstream saw the iOS app present another key on our call to it
+            # (issue #1); this key is authenticated by the caller's VOCH
+            _LOGGER.debug(
+                "The app's call: paired with %s…, caller's key %s…",
+                expected[:8],
+                tunnel.remote_key.hex()[:8],
+            )
+            if tunnel.remote_key != phone_id:
+                raise ProtocolError("The call did not come from the paired phone")
+            return await self._request_house(tunnel, user_name)
+        finally:
+            tunnel.close()
+
+    async def _fetch_by_calling(
+        self, phone_id: bytes, user_name: str, deadline: float
+    ) -> dict[str, Any]:
+        """Call the phone and ask it for the house.
+
+        Retried when the relay refuses the call or the app hangs up, until
+        the deadline. The last such error is raised if every attempt fails.
+        """
+        loop = asyncio.get_running_loop()
+        attempts = len(CONFIG_RETRY_DELAYS) + 1
+        last_err: SDGError | None = None
         for attempt in range(1, attempts + 1):
-            remaining = deadline - asyncio.get_running_loop().time()
+            remaining = deadline - loop.time()
             if remaining <= 0:
                 break
             _LOGGER.debug("Fetching house configuration, attempt %d of %d", attempt, attempts)
@@ -593,7 +700,7 @@ class Grid:
                 raise
             if attempt < attempts:
                 delay = CONFIG_RETRY_DELAYS[attempt - 1]
-                if asyncio.get_running_loop().time() + delay >= deadline:
+                if loop.time() + delay >= deadline:
                     break
                 await asyncio.sleep(delay)
         if last_err is None:
@@ -603,7 +710,7 @@ class Grid:
     async def _fetch_house_config_once(
         self, phone_id: bytes, user_name: str
     ) -> dict[str, Any]:
-        """One attempt at fetching the house configuration."""
+        """One attempt at calling the phone and asking for the house."""
         # The phone does not present the key it paired with on this tunnel
         # (issue #1), so it cannot be checked like a thermostat. The pairing
         # itself was verified with the OTP.
@@ -611,39 +718,56 @@ class Grid:
             phone_id, PROTOCOL_CONFIGURATION, verify_peer=False
         )
         try:
-            request = {
-                "phoneName": user_name,
-                "phonePublicKey": self._pk.hex(),
-                "chunkedMessage": True,
-            }
-            # Compact, like OpenSDG sends it
-            payload = json.dumps(request, separators=(",", ":")).encode()
-            _LOGGER.debug(
-                "Requesting house configuration (%d bytes, fields %s)",
-                len(payload),
-                sorted(request),
-            )
-            await tunnel.send(payload)
-
-            data = b""
-            try:
-                data = await tunnel.recv()
-                _LOGGER.debug("Received %d bytes from the app", len(data))
-                total = len(data)
-                # Chunked mode: first packet starts with int 0 and the total
-                # length (little-endian), so it cannot be mistaken for JSON.
-                if len(data) > 8 and data[:4] == bytes(4):
-                    total = int.from_bytes(data[4:8], "little")
-                    data = data[8:]
-                    _LOGGER.debug("House configuration is %d bytes, chunked", total)
-                while len(data) < total:
-                    chunk = await tunnel.recv()
-                    _LOGGER.debug("Received chunk of %d bytes", len(chunk))
-                    data += chunk
-            except ConnectionClosed:
-                _LOGGER.debug("The app closed the connection after %d bytes", len(data))
-                raise
-            return json.loads(data[:total].decode())
+            return await self._request_house(tunnel, user_name)
         finally:
             tunnel.close()
 
+    async def _request_house(self, tunnel: Tunnel, user_name: str) -> dict[str, Any]:
+        """Send the configuration request on a tunnel to the phone and read the house.
+
+        The phone never sends the house unasked, even on its own call to us.
+        """
+        request = {
+            "phoneName": user_name,
+            "phonePublicKey": self._pk.hex(),
+            "chunkedMessage": True,
+        }
+        # Compact, like OpenSDG sends it
+        payload = json.dumps(request, separators=(",", ":")).encode()
+        _LOGGER.debug(
+            "Requesting house configuration (%d bytes, fields %s)",
+            len(payload),
+            sorted(request),
+        )
+        await tunnel.send(payload)
+        self._config_request_sent = True
+
+        data = b""
+        try:
+            data = await tunnel.recv()
+            _LOGGER.debug("Received %d bytes from the app", len(data))
+            total = len(data)
+            # Chunked mode: the first packet starts with int 0 and the total
+            # length (little-endian), so it cannot be mistaken for JSON
+            if len(data) >= 8 and data[:4] == bytes(4):
+                total = int.from_bytes(data[4:8], "little")
+                if not 0 < total <= MAX_HOUSE_SIZE:
+                    raise ProtocolError(f"The app announced a house of {total} bytes")
+                data = data[8:]
+                _LOGGER.debug("House configuration is %d bytes, chunked", total)
+            while len(data) < total:
+                chunk = await tunnel.recv()
+                _LOGGER.debug("Received chunk of %d bytes", len(chunk))
+                data += chunk
+        except ConnectionClosed:
+            _LOGGER.debug("The app closed the connection after %d bytes", len(data))
+            raise
+        if len(data) > total:
+            raise ProtocolError(f"The app sent {len(data)} bytes for a house of {total}")
+        try:
+            house = json.loads(data.decode())
+        except ValueError as err:
+            raise ProtocolError(f"The app sent a house that is not JSON: {err}") from err
+        if not isinstance(house, dict):
+            raise ProtocolError("The app sent a house that is not a JSON object")
+        return house

@@ -307,6 +307,8 @@ class FakePhone(FakeThermostat):
         super().__init__(b"")
         self.house = house
         self.hang_ups = hang_ups
+        # Take the request and never answer, keeping the call open
+        self.silent = False
 
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
@@ -317,12 +319,64 @@ class FakePhone(FakeThermostat):
         await tunnel.handshake()
         self.received.append(await tunnel.recv())
         self.got_data.set()
+        if self.silent:
+            await reader.read()  # until we hang up
+            writer.close()
+            return
         if self.house is not None and len(self.received) > self.hang_ups:
             body = json.dumps(self.house).encode()
             await tunnel.send(bytes(4) + len(body).to_bytes(4, "little") + body[:10])
             await tunnel.send(body[10:])
             await writer.drain()
         writer.close()
+
+
+class FakeIPhone(FakePhone):
+    """The iOS app: hangs up on our call, and calls us back with the house instead.
+
+    The fake grid passes the call on only once we registered the phone
+    (message 22), like the real grid, and like the real app the call is
+    dropped unless REDY holds a single zero byte. caller_keypair makes the
+    call come from another key than the paired one; stall makes the app take
+    the request and never answer.
+    """
+
+    def __init__(self, house: dict, caller_keypair: tuple[bytes, bytes] | None = None):
+        super().__init__(house)
+        self.caller = FakeCaller(caller_keypair or self.keypair)
+        self.stall = False
+        self.answered = asyncio.Event()
+
+    @property
+    def redy(self) -> bytes | None:
+        return self.caller.redy
+
+    @tolerate_hang_ups
+    async def handle(self, reader, writer) -> None:
+        """Our call: read the request and hang up without an answer."""
+        tunnel = ServerTunnel(reader, writer, self.keypair)
+        await tunnel.frame()
+        tunnel.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
+        await tunnel.handshake()
+        self.received.append(await tunnel.recv())
+        writer.close()
+
+    @tolerate_hang_ups
+    async def handle_callback(self, reader, writer) -> None:
+        """The relay end of the app's own call to us."""
+        try:
+            if not await self.caller.connect(reader, writer) or self.caller.redy != b"\x00":
+                return
+            self.received.append(await self.caller.recv())
+            if self.stall:
+                await reader.read()  # until we hang up
+                return
+            body = json.dumps(self.house).encode()
+            await self.caller.send(bytes(4) + len(body).to_bytes(4, "little") + body[:10])
+            await self.caller.send(body[10:])
+            self.answered.set()
+        finally:
+            writer.close()
 
 
 class FakeGrid:
@@ -342,20 +396,42 @@ class FakeGrid:
         self.mute = False
         # When set, calls to any other peer than the thermostat are refused (code 1)
         self.refuse_unknown_peers = False
+        # Peer IDs we registered with message 22, in order
+        self.pairings: list[list[bytes]] = []
+        # Before the iPhone's call, a stranger calls us
+        self.stranger_calls_first = False
 
     async def start(self) -> list[tuple[str, int]]:
         self._grid = await asyncio.start_server(self.handle, "127.0.0.1", 0)
         self._relay = await asyncio.start_server(self.thermostat.handle, "127.0.0.1", 0)
         self.relay_port = self._relay.sockets[0].getsockname()[1]
+        self._callback_relay = None
+        if isinstance(self.thermostat, FakeIPhone):
+            self._callback_relay = await asyncio.start_server(
+                self.thermostat.handle_callback, "127.0.0.1", 0
+            )
+            self.callback_port = self._callback_relay.sockets[0].getsockname()[1]
         return [("127.0.0.1", self._grid.sockets[0].getsockname()[1])]
 
     async def stop(self) -> None:
         self._grid.close()
         self._relay.close()
+        if self._callback_relay:
+            self._callback_relay.close()
 
     async def push(self, data: bytes) -> None:
         """Send a raw control message to the connected client."""
         await self.client_tunnel.send(data)
+
+    async def _iphone_calls_back(self) -> None:
+        await asyncio.sleep(0.05)  # the app calls about 20 ms after the pairing result
+        if self.stranger_calls_first:
+            await self.client_tunnel.send(
+                incoming_call(8, "ee" * 32, port=self.callback_port, tunnel_id=b"stranger")
+            )
+        await self.client_tunnel.send(
+            incoming_call(9, self.thermostat.peer_id, port=self.callback_port)
+        )
 
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
@@ -376,19 +452,28 @@ class FakeGrid:
                     await tunnel.send(b"\x05" + proto.encode([(1, proto.VARINT, fields[1])]))
                 elif msg_type == 13:  # INCOMING_CALL_REPLY
                     self.call_replies.append(fields)
+                elif msg_type == 22:  # PAIRINGS
+                    peers = repeated(data[1:], 2)
+                    self.pairings.append(peers)
+                    await tunnel.send(b"\x15" + proto.encode([(1, proto.VARINT, fields.get(1, 0))]))
+                    if (
+                        isinstance(self.thermostat, FakeIPhone)
+                        and bytes.fromhex(self.thermostat.peer_id) in peers
+                    ):
+                        asyncio.get_running_loop().create_task(self._iphone_calls_back())
                 elif msg_type == 10:  # CALL_REMOTE
                     self.calls.append(fields)
                     self.call_times.append(asyncio.get_running_loop().time())
                     if self.call_back_protocol is not None:
-                        caller = proto.encode([(3, proto.LENGTH, self.thermostat.peer_id)])
-                        call = proto.encode(
-                            [
-                                (1, proto.VARINT, 7),
-                                (2, proto.LENGTH, caller),
-                                (3, proto.LENGTH, self.call_back_protocol),
-                            ]
+                        await tunnel.send(
+                            incoming_call(
+                                7,
+                                self.thermostat.peer_id,
+                                self.call_back_protocol,
+                                port=self.relay_port,
+                                tunnel_id=b"tunnel",
+                            )
                         )
-                        await tunnel.send(b"\x0c" + call)
                     unknown = bytes(fields[2]).decode() != self.thermostat.peer_id
                     if len(self.calls) <= self.refuse_calls or (
                         self.refuse_unknown_peers and unknown
