@@ -8,6 +8,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.devireg.api import AppClosedConnection, PairingResult, Room
@@ -139,3 +140,19 @@ async def test_a_house_not_loaded_is_set_up_with_its_new_rooms(hass: HomeAssista
         assert entry.state is ConfigEntryState.LOADED
     assert result["reason"] == "reconfigure_successful"
     assert [room[CONF_PEER_ID] for room in entry.data[CONF_ROOMS]] == [BATH]
+
+
+async def test_only_a_thermostat_gone_from_the_house_can_be_deleted(hass: HomeAssistant) -> None:
+    from custom_components.devireg import async_remove_config_entry_device
+
+    entry = make_entry(hass)
+    registry = dr.async_get(hass)
+    listed = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, BATH)}
+    )
+    gone = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "99" * 32)}
+    )
+    # One still listed would come back at the next reload
+    assert not await async_remove_config_entry_device(hass, entry, listed)
+    assert await async_remove_config_entry_device(hass, entry, gone)
