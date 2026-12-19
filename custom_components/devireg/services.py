@@ -42,6 +42,7 @@ SERVICE_SET_VACATION = "set_vacation"
 SERVICE_CANCEL_VACATION = "cancel_vacation"
 ATTR_START = "start"
 ATTR_END = "end"
+MAX_VACATION_YEAR = 2099
 TARGET_FIELDS = (ATTR_ENTITY_ID, ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
 
 SET_VACATION_SCHEMA = vol.Schema(
@@ -94,6 +95,10 @@ async def _set_vacation(call: ServiceCall) -> None:
     start = max(start, now)
     if end <= start:
         raise _refused("vacation_end_before_start")
+    # The thermostat keeps the year as year - 2000 in one byte: a later date
+    # would fail while encoding, logged as a bug instead of refused
+    if end.year > MAX_VACATION_YEAR:
+        raise _refused("vacation_too_far")
     await _run(*await _targets(call), lambda thermostat: thermostat.set_vacation(start, end))
 
 

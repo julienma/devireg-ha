@@ -803,7 +803,9 @@ class Grid:
             _LOGGER.debug("The app closed the connection after %d bytes", len(data))
             raise
         if len(data) > total:
-            raise ProtocolError(f"The app sent {len(data)} bytes for a house of {total}")
+            # Read up to the announced length, as before: what follows is not the house
+            _LOGGER.debug("Ignoring %d bytes after the house", len(data) - total)
+            data = data[:total]
         try:
             house = json.loads(data.decode())
         except ValueError as err:

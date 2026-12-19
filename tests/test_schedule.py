@@ -217,6 +217,15 @@ async def test_a_second_write_keeps_the_first_one_s_days(socket_enabled) -> None
         await grid.stop()
 
 
+def test_an_unquoted_yaml_time_is_read_as_minutes() -> None:
+    """Home Assistant's YAML reads an unquoted 17:00 as 1020 (base 60)."""
+    assert schedule.parse_time(1020) == 17 * 60
+    assert schedule.parse_time(1440) == 24 * 60
+    for value in (1021, 1441, -15, True):
+        with pytest.raises(ValueError):
+            schedule.parse_time(value)
+
+
 def test_a_time_with_zero_seconds_is_read() -> None:
     assert schedule.parse_time("06:30:00") == 390
     with pytest.raises(ValueError):

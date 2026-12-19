@@ -150,6 +150,15 @@ async def test_an_end_before_the_start_is_refused(hass: HomeAssistant, socket_en
         assert error.value.translation_key == "vacation_end_before_start"
 
 
+async def test_an_end_after_2099_is_refused(hass: HomeAssistant, socket_enabled) -> None:
+    """The thermostat keeps the year in one byte: refused, not a traceback."""
+    async with house_with(hass, ControlState.AT_HOME) as fake:
+        with pytest.raises(ServiceValidationError) as error:
+            await _call(hass, "set_vacation", {"end": "2300-01-01 12:00:00"})
+        assert error.value.translation_key == "vacation_too_far"
+        assert _writes(fake) == []
+
+
 async def test_a_start_in_the_past_becomes_now(
     hass: HomeAssistant, socket_enabled, monkeypatch
 ) -> None:

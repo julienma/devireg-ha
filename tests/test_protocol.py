@@ -436,18 +436,26 @@ async def test_house_in_chunks_after_a_bare_header() -> None:
     assert await Grid(generate_private_key())._request_house(tunnel, "HA") == HOUSE
 
 
+@pytest.mark.parametrize("split", [False, True], ids=["one-message", "last-chunk"])
+async def test_bytes_after_the_announced_house_are_ignored(split: bool) -> None:
+    """As before 0.1.11: the house is read up to its announced length."""
+    body = json.dumps(HOUSE).encode()
+    packets = (_header(len(body)) + body[:5], body[5:] + b"\x00\x00") if split else (
+        _header(len(body)) + body + b"\x00\x00",
+    )
+    assert await Grid(generate_private_key())._request_house(ScriptedTunnel(*packets), "HA") == HOUSE
+
+
 @pytest.mark.parametrize(
     ("packets", "error"),
     [
         ((_header(0),), ProtocolError),
         ((_header(MAX_HOUSE_SIZE + 1),), ProtocolError),
-        ((_header(5) + b"123456",), ProtocolError),
-        ((_header(5) + b"12", b"3456"), ProtocolError),
         ((_header(10) + b"12345",), ConnectionClosed),
         ((b"not json",), ProtocolError),
         ((b"[1, 2]",), ProtocolError),
     ],
-    ids=["zero", "too-big", "longer", "longer-chunk", "cut-short", "not-json", "not-object"],
+    ids=["zero", "too-big", "cut-short", "not-json", "not-object"],
 )
 async def test_house_reply_is_checked(packets: tuple[bytes, ...], error: type[Exception]) -> None:
     with pytest.raises(error):

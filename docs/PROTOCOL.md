@@ -210,7 +210,7 @@ Right after pairing, the client calls the phone with `dominion-configuration-1.0
   in its slot, under its old name, and `MDG_PAIRING_COUNT` does not change. **[obs]** 2026-12-19
 - Both ways run at once, the first to deliver the house wins, within 60 s in total; the app's call
   must come within 30 s and from the paired phone's key. The announced size is capped at 1 MiB; a
-  reply longer than announced is refused. **[fork]**
+  reply is read up to its announced size, bytes after it are ignored. **[fork]**
 
 The Devismart MQTT add-on stores the same identity in `devi_config.json` (`privateKey`, `peerId`,
 `rooms[].devicePeerID`); the fork can import it instead of pairing again.

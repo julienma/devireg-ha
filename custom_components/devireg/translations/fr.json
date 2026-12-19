@@ -238,6 +238,9 @@
     "vacation_end_before_start": {
       "message": "La fin des vacances doit être après leur début."
     },
+    "vacation_too_far": {
+      "message": "Les vacances doivent finir avant 2100."
+    },
     "no_thermostat_targeted": {
       "message": "La cible ne contient aucun thermostat DEVIreg."
     },

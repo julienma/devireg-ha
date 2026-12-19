@@ -93,7 +93,17 @@ def replace_days(week_1: bytes, week_2: bytes, days: Week) -> tuple[bytes, bytes
 
 
 def parse_time(text: str) -> int:
-    """'HH:MM' (or 'HH:MM:00', as time helpers give it) to minutes; '24:00' ends the day."""
+    """'HH:MM' (or 'HH:MM:00', as time helpers give it) to minutes; '24:00' ends the day.
+
+    Home Assistant's YAML reads an unquoted 17:00 as the base-60 number 1020,
+    which is that time in minutes: such a number is taken as minutes.
+    """
+    if isinstance(text, int) and not isinstance(text, bool):
+        if not 0 <= text <= DAY_MINUTES:
+            raise ValueError(f"'{text}' is not a valid time")
+        if text % STEP_MINUTES:
+            raise ValueError(f"'{format_time(text)}' is not on a quarter hour")
+        return text
     parts = str(text).strip().split(":")
     try:
         if len(parts) == 3 and int(parts[2]) == 0:
