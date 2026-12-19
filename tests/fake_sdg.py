@@ -157,6 +157,86 @@ class ServerTunnel:
         return plain[2 : 2 + int.from_bytes(plain[:2], "big")]
 
 
+class FakeCaller:
+    """The client side of a call to us, as the iOS app runs it from the relay.
+
+    The knobs make it misbehave, to test Tunnel.accept's checks.
+    """
+
+    def __init__(self, keypair: tuple[bytes, bytes] | None = None) -> None:
+        self.keypair = keypair or crypto_box_keypair()
+        self.tunnel_ids: list[bytes] = []
+        self.redy: bytes | None = None
+        # Box HELO for this key instead of the server's
+        self.helo_for: bytes | None = None
+        # Send back a cookie other than the server's
+        self.wrong_cookie = False
+        # Vouch for another short-term key than the one in HELO
+        self.vouch_other_key = False
+        # Send every message twice
+        self.replay = False
+        self.nonce = 0
+        self.key: bytes | None = None
+        self.framing: ServerTunnel | None = None
+
+    def _next_nonce(self, prefix: bytes) -> bytes:
+        nonce = prefix + self.nonce.to_bytes(8, "big")
+        self.nonce += 1
+        return nonce
+
+    async def connect(self, reader, writer) -> bool:
+        """Answer the forward request and run the handshake. False: the server hung up."""
+        framing = self.framing = ServerTunnel(reader, writer, self.keypair)
+        self.nonce = 0
+        frame = await framing.frame()
+        assert frame[0] == 0  # MSG_FORWARD_REMOTE, from the accepting side too
+        self.tunnel_ids.append(proto.decode(frame[1:])[4])
+        framing.write_frame(b"\x01")  # FORWARD_HOLD, ignored
+        framing.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
+        try:
+            framing.write_packet(b"TELL", b"")
+            server_pk = (await framing.packet(b"WELC"))[:32]
+            temp_pk, temp_sk = crypto_box_keypair()
+            n = self._next_nonce(b"CurveCP-client-H")
+            box = crypto_box(bytes(64), n, self.helo_for or server_pk, temp_sk)
+            framing.write_packet(b"HELO", temp_pk + n[16:] + box)
+
+            cook = await framing.packet(b"COOK")
+            plain = crypto_box_open(cook[16:], b"CurveCPK" + cook[:16], server_pk, temp_sk)
+            short_pk, cookie = plain[:32], plain[32:128]
+            if self.wrong_cookie:
+                cookie = bytes(96)
+            self.key = crypto_box_beforenm(short_pk, temp_sk)
+            vouched = crypto_box_keypair()[0] if self.vouch_other_key else temp_pk
+            vouch_nonce = b"CurveCPV" + os.urandom(16)
+            inner = crypto_box(vouched, vouch_nonce, server_pk, self.keypair[1])
+            outer = self.keypair[0] + vouch_nonce[8:] + inner + b"\x00"
+            n = self._next_nonce(b"CurveCP-client-I")
+            framing.write_packet(b"VOCH", cookie + n[16:] + crypto_box_afternm(outer, n, self.key))
+
+            redy = await framing.packet(b"REDY")
+            self.redy = crypto_box_open_afternm(
+                redy[8:], b"CurveCP-server-R" + redy[:8], self.key
+            )
+            return True
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return False
+
+    async def send(self, data: bytes) -> None:
+        assert self.framing is not None and self.key is not None
+        n = self._next_nonce(b"CurveCP-client-M")
+        payload = n[16:] + crypto_box_afternm(len(data).to_bytes(2, "big") + data, n, self.key)
+        for _ in range(2 if self.replay else 1):
+            self.framing.write_packet(b"MESG", payload)
+        await self.framing.writer.drain()
+
+    async def recv(self) -> bytes:
+        assert self.framing is not None and self.key is not None
+        payload = await self.framing.packet(b"MESG")
+        plain = crypto_box_open_afternm(payload[8:], b"CurveCP-server-M" + payload[:8], self.key)
+        return plain[2 : 2 + int.from_bytes(plain[:2], "big")]
+
+
 class FakeThermostat:
     """Answers on the relay port as a DEVIreg Smart thermostat."""
 
