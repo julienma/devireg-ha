@@ -934,22 +934,21 @@ class Thermostat:
     async def set_schedule(self, days: schedule.Week) -> None:
         """Change the days given of the weekly schedule; the others keep their bytes.
 
-        Each day must pass schedule.validate_day. Days left out need the
-        schedule to have been received. Writes to one thermostat go one at a
-        time, each after the thermostat's answer to the previous one.
+        Each day must pass schedule.validate_day. The schedule must have been
+        received, even for a whole week: one rule, as the action states it.
+        Writes to one thermostat go one at a time, each after the
+        thermostat's answer to the previous one.
         """
         async with self._schedule_lock:
             await self._write_schedule(days)
 
     async def _write_schedule(self, days: schedule.Week) -> None:
-        if self.schedule is not None:
-            week_1, week_2 = schedule.replace_days(
-                self.values[Code.SCHEDULER_WEEK], self.values[Code.SCHEDULER_WEEK_2], days
-            )
-        elif all(day in days for day in schedule.DAYS):
-            week_1, week_2 = schedule.encode_week(days)
-        else:
+        if self.schedule is None:
+            # The action refuses this before writing anything (schedule_not_received)
             raise DeviRegError(f"{self.name} has not sent its schedule yet")
+        week_1, week_2 = schedule.replace_days(
+            self.values[Code.SCHEDULER_WEEK], self.values[Code.SCHEDULER_WEEK_2], days
+        )
         # Shown at once; the thermostat's answer confirms them
         previous = {code: self.values.get(code) for code in SCHEDULE_ARRAYS}
         sent = {Code.SCHEDULER_WEEK: week_1, Code.SCHEDULER_WEEK_2: week_2}

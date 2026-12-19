@@ -275,6 +275,20 @@ async def test_a_write_the_thermostat_does_not_answer_still_returns(
         await grid.stop()
 
 
+async def test_even_a_whole_week_waits_for_the_schedule(socket_enabled) -> None:
+    """One rule for every write: the thermostat must have sent its schedule."""
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02"))
+    house, grid, thermostat = await _house(fake)
+    try:
+        await _until(lambda: thermostat.connected)
+        with pytest.raises(api.DeviRegError):
+            await thermostat.set_schedule({day: [(360, 480)] for day in schedule.DAYS})
+        assert not any(m.startswith(dominion.write_array(Code.SCHEDULER_WEEK, b"")[:4]) for m in fake.received)
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
 def test_an_unquoted_yaml_time_is_read_as_minutes() -> None:
     """Home Assistant's YAML reads an unquoted 17:00 as 1020 (base 60)."""
     assert schedule.parse_time(1020) == 17 * 60
