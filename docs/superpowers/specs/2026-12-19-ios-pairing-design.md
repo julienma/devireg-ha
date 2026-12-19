@@ -1,6 +1,7 @@
 # iOS pairing, reconfigure and device removal
 
-Date: 2026-12-19. Status: design approved; implemented in 0.1.11.0 (pre-release), hardware checks pending.
+Date: 2026-12-19. Status: implemented; checked on hardware with the 0.1.11.0 pre-release (2026-12-19), released in
+0.1.11.1.
 
 ## Goal
 
@@ -150,6 +151,20 @@ With the 0.1.11.0 pre-release and the user's iPhone; they go into `ESSAI.md` as 
 2. In the app, a thermostat's list of users shows no second "Home Assistant".
 3. Entities, history and automations are intact after the reload; the thermostats were unavailable
    for under a minute.
+
+Results (2026-12-19, iPhone, Reconfigure of the house paired by the Java add-on as `ha-user`):
+
+- the house arrived over the app's call (the iOS way) under a second after the code was accepted;
+  the caller's key was the paired phone's;
+- no second user: the thermostats' pairing table (`MDG_PAIRING_n_*`) still has 3 entries, the
+  Home Assistant key in the same slot with the same name, and `MDG_PAIRING_COUNT` is still 3;
+- entities, history and automations intact; six thermostats back within 20 s, the Bureau after
+  about a minute (the grid refused it twice first), so the README and the form say "about a minute";
+- a wrong code gives "code refused" and the house comes back by itself.
+
+Added after the checks: the debug log of these messages showed the saved Wi-Fi key and the pairings
+in clear. Payloads of the WIFI and MDG codes the fork does not decode are now hidden in debug logs
+(`dominion.loggable`); the diagnostics were not affected (they only carry decoded values).
 
 ## Documentation
 

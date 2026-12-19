@@ -26,7 +26,7 @@
       },
       "reconfigure": {
         "title": "Associer la maison à nouveau",
-        "description": "Met à jour la liste des thermostats et le nom de la maison, par exemple après l'ajout d'un thermostat dans l'app DEVIsmart. Dans l'app, ouvrez Réglages > Partager la maison > Générer un code et saisissez-le ici ; laissez l'app ouverte sur cet écran jusqu'à la fin. Home Assistant garde sa clé et ses entités. Les thermostats sont indisponibles jusqu'à une minute pendant l'opération.",
+        "description": "Met à jour la liste des thermostats et le nom de la maison, par exemple après l'ajout d'un thermostat dans l'app DEVIsmart. Dans l'app, ouvrez Réglages > Partager la maison > Générer un code et saisissez-le ici ; laissez l'app ouverte sur cet écran jusqu'à la fin. Home Assistant garde sa clé et ses entités. Les thermostats sont indisponibles environ une minute pendant l'opération.",
         "data": {
           "otp": "Code à usage unique",
           "user_name": "Nom affiché dans l'app"

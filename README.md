@@ -52,7 +52,7 @@ Pair the house again: Settings > Devices & services > DEVIreg Smart > ⋮ on
 the house > **Reconfigure**, with a new code from the app (Settings > Share
 house > Generate OTP). Home Assistant keeps its key, its entities and their
 history; the list of thermostats and the house name are refreshed. The
-thermostats are unavailable for up to a minute meanwhile.
+thermostats are unavailable for about a minute meanwhile.
 
 A thermostat no longer in the house stays, unavailable, so nothing is lost if
 it went missing by mistake. Delete it from its device page (⋮ > Delete),
