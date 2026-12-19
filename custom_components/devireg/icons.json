@@ -5,6 +5,9 @@
     },
     "cancel_vacation": {
       "service": "mdi:airplane-off"
+    },
+    "set_schedule": {
+      "service": "mdi:calendar-clock"
     }
   }
 }

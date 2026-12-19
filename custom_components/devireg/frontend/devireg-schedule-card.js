@@ -194,12 +194,15 @@ class DeviRegScheduleCard extends HTMLElement {
     const week = this._week();
     const title = this._config.title || (state && state.attributes.friendly_name) || this._t("schedule");
     let body;
-    if (!state) {
+    // The editor first: a save that fails because the thermostat went away
+    // leaves the sensor without its schedule, and the editor must stay usable
+    // (its Cancel and Save buttons are bound below)
+    if (this._editing) {
+      body = this._editorHtml();
+    } else if (!state) {
       body = `<div class="msg">${this._t("not_found", { entity: escapeHtml(this._config.entity) })}</div>`;
     } else if (!week) {
       body = `<div class="msg">${this._t("not_received")}</div>`;
-    } else if (this._editing) {
-      body = this._editorHtml();
     } else {
       body = this._weekHtml(week, state);
     }

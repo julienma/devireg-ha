@@ -93,9 +93,9 @@ on the relay given in the call:
   `PeerSilent` error ("No answer from the app") maps to `app_refused`, like the app closing the
   connection; its message already says what to do ("The app did not send the house. Make sure the
   DEVIsmart app is open on the Share house screen and try again with a new code.").
-- **Chunked reply hardening**: the declared total is capped at 1 MiB and must be above 0; a chunk
-  longer than what is still expected, or a reply cut short, is an error (today the total is trusted
-  and extra bytes are trimmed silently).
+- **Chunked reply hardening**: the declared total is capped at 1 MiB and must be above 0; a reply
+  cut short is an error. Bytes past the declared total are ignored, as before (the code review of
+  0.1.11.1 put this back: refusing them could break pairing with an app that pads its last chunk).
 
 ## Reconfigure (`config_flow.py`)
 
@@ -136,7 +136,7 @@ on the relay given in the call:
 - Server handshake: success; HELO not for our key; wrong cookie; vouch not matching; a key other
   than the phone's; a replayed MESG; REDY carries one zero byte.
 - The 60 s limit holds when the app never calls; `PeerSilent` maps to `app_refused`.
-- Chunked reply: too big, zero, a chunk too long, cut short.
+- Chunked reply: too big, zero, cut short; bytes past the total ignored.
 - `Tunnel.send` over 65,501 bytes.
 - Reconfigure: keeps the key, replaces the rooms and house name, keeps a renamed title, reloads; the
   connection is stopped then started again, also on failure; `wrong_house`; `already_configured`.
