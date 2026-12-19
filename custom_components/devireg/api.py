@@ -80,6 +80,9 @@ STALE_AFTER = 30
 # A mode change waits this long at most for the thermostat to report the
 # requested state (usually well under a second through the cloud relay)
 STATE_CONFIRM_TIMEOUT = 5
+# A schedule write waits this long at most for the thermostat to answer its
+# read-back before the next write to the same thermostat goes
+SCHEDULE_CONFIRM_TIMEOUT = 5
 # Asked back with every vacation command
 VACATION_READ_BACK = (
     Code.SCHEDULER_AWAY,
@@ -393,6 +396,11 @@ class Thermostat:
         # Mode changes waiting for their state (see _send_and_confirm): (mode, state
         # before, future)
         self._state_waiters: list[tuple[str, ControlState, asyncio.Future[None]]] = []
+        # Schedule writes go one at a time, each once the thermostat has answered
+        # the previous one: that answer would otherwise undo a write made meanwhile
+        self._schedule_lock = asyncio.Lock()
+        # Arrays of the write waiting for its answer, and the future it waits on
+        self._schedule_pending: tuple[dict[Code, Any], asyncio.Future[None]] | None = None
 
     # Values
 
@@ -700,6 +708,8 @@ class Thermostat:
             if self.values.get(known) != value:
                 self.values[known] = value
                 changed = True
+            if known in SCHEDULE_ARRAYS:
+                self._schedule_answered(known, value)
             if known is Code.SCHEDULER_CONTROL_INFO:
                 got_state = True
         # Only a state sent in this message: values keep the last state of a
@@ -713,6 +723,16 @@ class Thermostat:
             self._house.notify(self)
         if got_state:
             self._wake_state_waiters(self.control_state)
+
+    def _schedule_answered(self, code: Code, value: Any) -> None:
+        """Wake the schedule write once the thermostat reports both its arrays."""
+        if self._schedule_pending is None:
+            return
+        waiting, answered = self._schedule_pending
+        if waiting.get(code) == value:
+            waiting.pop(code)
+        if not waiting and not answered.done():
+            answered.set_result(None)
 
     def _wake_state_waiters(self, state: ControlState | None, *, everyone: bool = False) -> None:
         """Wake the mode changes this state confirms (all of them on disconnection)."""
@@ -915,8 +935,13 @@ class Thermostat:
         """Change the days given of the weekly schedule; the others keep their bytes.
 
         Each day must pass schedule.validate_day. Days left out need the
-        schedule to have been received.
+        schedule to have been received. Writes to one thermostat go one at a
+        time, each after the thermostat's answer to the previous one.
         """
+        async with self._schedule_lock:
+            await self._write_schedule(days)
+
+    async def _write_schedule(self, days: schedule.Week) -> None:
         if self.schedule is not None:
             week_1, week_2 = schedule.replace_days(
                 self.values[Code.SCHEDULER_WEEK], self.values[Code.SCHEDULER_WEEK_2], days
@@ -925,12 +950,12 @@ class Thermostat:
             week_1, week_2 = schedule.encode_week(days)
         else:
             raise DeviRegError(f"{self.name} has not sent its schedule yet")
-        # Kept at once: a call made before the read-back answers (an automation
-        # writing Monday then Tuesday) must build on these arrays, else it
-        # would write the old ones back and undo this call's days
+        # Shown at once; the thermostat's answer confirms them
         previous = {code: self.values.get(code) for code in SCHEDULE_ARRAYS}
         sent = {Code.SCHEDULER_WEEK: week_1, Code.SCHEDULER_WEEK_2: week_2}
         self.values.update(sent)
+        answered: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._schedule_pending = (dict(sent), answered)
         try:
             await self._send(
                 dominion.write_array(Code.SCHEDULER_WEEK, week_1)
@@ -945,9 +970,21 @@ class Thermostat:
                         self.values.pop(code, None)
                     else:
                         self.values[code] = value
+            self._schedule_pending = None
             raise
         # The read-back answer matches these arrays and so notifies nothing
         self._house.notify(self)
+        try:
+            await asyncio.wait((answered,), timeout=SCHEDULE_CONFIRM_TIMEOUT)
+        finally:
+            self._schedule_pending = None
+        if not answered.done():
+            # Not an error: the 5-minute poll reads the arrays again
+            _LOGGER.debug(
+                "%s did not answer the schedule write within %s s",
+                self.name,
+                SCHEDULE_CONFIRM_TIMEOUT,
+            )
 
 
 class DeviRegHouse:

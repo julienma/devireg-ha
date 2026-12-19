@@ -199,19 +199,67 @@ async def test_set_schedule_writes_both_arrays_then_reads_them_back(socket_enabl
         await grid.stop()
 
 
+def _write(days: schedule.Week) -> bytes:
+    week_1, week_2 = schedule.encode_week(days)
+    return dominion.write_array(Code.SCHEDULER_WEEK, week_1) + dominion.write_array(
+        Code.SCHEDULER_WEEK_2, week_2
+    )
+
+
 async def test_a_second_write_keeps_the_first_one_s_days(socket_enabled) -> None:
     fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(EMPTY_WEEK_1))
     house, grid, thermostat = await _house(fake)
     try:
         await _until(lambda: thermostat.schedule is not None and thermostat.connected)
-        # Back to back, before the thermostat answers the first read-back
         await thermostat.set_schedule({"mon": [(360, 480)]})
         await thermostat.set_schedule({"tue": [(420, 540)]})
-        week_1, week_2 = schedule.encode_week({"mon": [(360, 480)], "tue": [(420, 540)]})
-        write = dominion.write_array(Code.SCHEDULER_WEEK, week_1) + dominion.write_array(
-            Code.SCHEDULER_WEEK_2, week_2
-        )
-        assert await fake.message_starting_with(write)
+        assert await fake.message_starting_with(_write({"mon": [(360, 480)], "tue": [(420, 540)]}))
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+async def test_quick_writes_wait_for_the_previous_one_s_answer(socket_enabled) -> None:
+    """The answer to a write must not undo the next one (an automation writing day after day)."""
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(EMPTY_WEEK_1))
+    fake.answer_schedule_reads = False
+    house, grid, thermostat = await _house(fake)
+    monday = {"mon": [(360, 480)]}
+    tuesday = {"tue": [(420, 540)]}
+    try:
+        await _until(lambda: thermostat.schedule is not None and thermostat.connected)
+        first = asyncio.create_task(thermostat.set_schedule(monday))
+        await fake.message_starting_with(_write(monday))
+        second = asyncio.create_task(thermostat.set_schedule(tuesday))
+        await asyncio.sleep(0.2)
+        # The second waits for the thermostat's answer to the first
+        assert not any(m.startswith(_write(monday | tuesday)) for m in fake.received)
+        await fake.push(_week_packets(*schedule.encode_week(monday)))
+        await first
+        await fake.message_starting_with(_write(monday | tuesday))
+        await fake.push(_week_packets(*schedule.encode_week(monday | tuesday)))
+        await second
+        fake.answer_schedule_reads = True
+        await thermostat.set_schedule({"wed": [(480, 600)]})
+        assert await fake.message_starting_with(_write(monday | tuesday | {"wed": [(480, 600)]}))
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
+async def test_a_write_the_thermostat_does_not_answer_still_returns(
+    socket_enabled, monkeypatch
+) -> None:
+    monkeypatch.setattr(api, "SCHEDULE_CONFIRM_TIMEOUT", 0.1)
+    fake = FakeThermostat(_packet(Code.SCHEDULER_CONTROL_INFO, b"\x02") + _week_packets(EMPTY_WEEK_1))
+    fake.answer_schedule_reads = False
+    house, grid, thermostat = await _house(fake)
+    try:
+        await _until(lambda: thermostat.schedule is not None and thermostat.connected)
+        await thermostat.set_schedule({"mon": [(360, 480)]})
+        await thermostat.set_schedule({"tue": [(420, 540)]})
+        assert thermostat.schedule["mon"] == [(360, 480)]
+        assert await fake.message_starting_with(_write({"mon": [(360, 480)], "tue": [(420, 540)]}))
     finally:
         await house.stop()
         await grid.stop()

@@ -237,6 +237,20 @@ class FakeCaller:
         return plain[2 : 2 + int.from_bytes(plain[:2], "big")]
 
 
+def schedule_answer(message: bytes) -> bytes:
+    """The thermostat's answer to a write of the schedule arrays with their read-back."""
+    answer = b""
+    pos = 0
+    while pos + 5 <= len(message):
+        op = message[pos]
+        code = int.from_bytes(message[pos + 2 : pos + 4], "little")
+        end = pos + 5 + message[pos + 4]
+        if op == 0 and code in (29341, 29342):  # SCHEDULER_WEEK, SCHEDULER_WEEK_2
+            answer += message[pos + 1 : end]
+        pos = end
+    return answer
+
+
 class FakeThermostat:
     """Answers on the relay port as a DEVIreg Smart thermostat."""
 
@@ -249,6 +263,9 @@ class FakeThermostat:
         self.hang_up = False
         # Hang up right after the handshake, before sending anything
         self.hang_up_at_once = False
+        # Answer the read-back of the schedule arrays written, as the thermostat does;
+        # off to hold the answer and push it by hand
+        self.answer_schedule_reads = True
         self.tunnel: ServerTunnel | None = None
 
     @property
@@ -290,8 +307,11 @@ class FakeThermostat:
             return
         try:
             while True:
-                self.received.append(await tunnel.recv())
+                message = await tunnel.recv()
+                self.received.append(message)
                 self.got_data.set()
+                if self.answer_schedule_reads and (answer := schedule_answer(message)):
+                    await tunnel.send(answer)
         except asyncio.IncompleteReadError:
             pass
 

@@ -90,6 +90,9 @@ One per thermostat, `sensor.<room>_schedule` (translation key `schedule`), enum 
   upstream's); every targeted thermostat must have its schedule already (else nothing is written,
   as the days left out come from it), and the ones that do not are named.
 - **Writes**: per thermostat, the merged week as both arrays in one message, then a read-back of both.
+  Writes to one thermostat go one at a time, each once the thermostat has answered the previous
+  read-back (5 s at most): that answer would otherwise undo a write made meanwhile (0.1.11.2, found
+  by the 0.1.11.1 code review).
 - **Partial failure**: the others are written; one `HomeAssistantError` names the thermostats that
   did not get it (same rules as the vacation actions, including houses not loaded).
 
