@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
@@ -88,6 +88,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> b
 async def async_unload_entry(hass: HomeAssistant, entry: DeviRegConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: DeviRegConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow deleting a thermostat once it is no longer in the house.
+
+    One still in the list would come back at the next reload.
+    """
+    listed = {room[CONF_PEER_ID] for room in entry.data[CONF_ROOMS]}
+    return not any(
+        domain == DOMAIN and peer_id in listed for domain, peer_id in device_entry.identifiers
+    )
 
 
 async def _async_reload(hass: HomeAssistant, entry: DeviRegConfigEntry) -> None:

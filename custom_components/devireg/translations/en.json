@@ -23,6 +23,14 @@
         "data": {
           "addon_config": "Content of devi_config.json"
         }
+      },
+      "reconfigure": {
+        "title": "Pair the house again",
+        "description": "Refreshes the list of thermostats and the house name, for example after adding a thermostat in the DEVIsmart app. In the app, open Settings > Share house > Generate OTP and enter the code here; keep the app open on that screen until it finishes. Home Assistant keeps its key and its entities. The thermostats are unavailable for about a minute meanwhile.",
+        "data": {
+          "otp": "One-time code",
+          "user_name": "Name shown in the app"
+        }
       }
     },
     "error": {
@@ -37,7 +45,9 @@
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "This house is already configured."
+      "already_configured": "This house is already configured.",
+      "wrong_house": "This code shares another house: none of its thermostats belong to this one. Add it as a new house instead.",
+      "reconfigure_successful": "The house was updated."
     }
   },
   "options": {

@@ -4,11 +4,16 @@ Every frame on the wire is a 2-byte big-endian length followed by content.
 Encrypted packets start with a magic value and a 4-byte command; the
 unencrypted forwarding messages used to open a peer tunnel start with a
 one-byte message type followed by protobuf.
+
+The server side (Tunnel.accept), used to accept the iOS app's call, follows
+soundvibe/ha-danfoss (https://github.com/soundvibe/ha-danfoss, Apache-2.0), as
+ported by infestdead/devireg-ha.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 
@@ -57,6 +62,10 @@ _GRID_CERTIFICATE = b"\x01" + bytes([11]) + b"certificate\x00" + bytes([128]) + 
 
 DEFAULT_TIMEOUT = 15
 
+# The largest message one frame holds: the frame's 2-byte length also covers
+# the magic, the command, the nonce, the box overhead and the message's length
+MAX_MESSAGE_SIZE = 0xFFFF - len(PACKET_MAGIC) - 4 - 8 - 16 - 2
+
 
 class Tunnel:
     """One encrypted connection, either to the grid or to a peer via a relay."""
@@ -79,6 +88,12 @@ class Tunnel:
         self._key: bytes | None = None
         self.remote_key: bytes = bytes(32)
         self.session_key: bytes = bytes(32)
+        # We are the client on tunnels we open, the server on calls we accept
+        self._send_prefix = b"CurveCP-client-M"
+        self._recv_prefix = b"CurveCP-server-M"
+        # On calls we accept, the caller's nonces must strictly increase
+        self._check_peer_nonce = False
+        self._last_peer_nonce = -1
 
     @classmethod
     async def open(
@@ -107,6 +122,36 @@ class Tunnel:
                 if tunnel_id is not None:
                     await tunnel._forward(tunnel_id)
                 await tunnel._handshake()
+        except BaseException:
+            tunnel.close()
+            raise
+        return tunnel
+
+    @classmethod
+    async def accept(
+        cls,
+        host: str,
+        port: int,
+        public_key: bytes,
+        secret_key: bytes,
+        tunnel_id: bytes,
+        *,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> Tunnel:
+        """Join the relay of a call made to us, and answer the caller's handshake.
+
+        The server side of what open() runs as client. remote_key is the
+        caller's long-term key, authenticated by its VOCH.
+        """
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+        tunnel = cls(reader, writer, public_key, secret_key, grid=False)
+        tunnel._send_prefix = b"CurveCP-server-M"
+        tunnel._recv_prefix = b"CurveCP-client-M"
+        tunnel._check_peer_nonce = True
+        try:
+            async with asyncio.timeout(timeout):
+                await tunnel._forward(tunnel_id)
+                await tunnel._answer_handshake()
         except BaseException:
             tunnel.close()
             raise
@@ -217,6 +262,74 @@ class Tunnel:
         # The payload carries the peer's license certificate, which we ignore.
         self._decrypt(redy, b"CurveCP-server-R")
 
+    async def _answer_handshake(self) -> None:
+        command, payload = await self._read_packet()
+        if command == CMD_TELL:
+            self._write_packet(CMD_WELC, self._pk)
+            await self._writer.drain()
+            command, payload = await self._read_packet()
+
+        # HELO: the caller's short-term key, a nonce, and a box of zeros for our key
+        if command != CMD_HELO or len(payload) < 32 + 8 + 80:
+            raise ProtocolError(f"Expected HELO, got {command!r}")
+        client_short, helo_nonce = payload[:32], payload[32:40]
+        try:
+            crypto_box_open(
+                payload[40:120], b"CurveCP-client-H" + helo_nonce, client_short, self._sk
+            )
+        except CryptoError as err:
+            raise ProtocolError("Cannot decrypt HELO") from err
+        self._accept_peer_nonce(helo_nonce)
+
+        # COOK: our short-term key and a random cookie, kept here instead of
+        # being sealed with a minute key: one handshake per tunnel
+        server_short_pk, server_short_sk = crypto_box_keypair()
+        cookie = os.urandom(96)
+        cook_nonce = os.urandom(16)
+        box = crypto_box(
+            server_short_pk + cookie, b"CurveCPK" + cook_nonce, client_short, self._sk
+        )
+        self._write_packet(CMD_COOK, cook_nonce + box)
+        await self._writer.drain()
+
+        # VOCH: the cookie, then the caller's long-term key vouching for its short-term one
+        command, payload = await self._read_packet()
+        if command != CMD_VOCH or len(payload) < 96 + 8 + 16 + 32 + 16 + 48:
+            raise ProtocolError(f"Expected VOCH, got {command!r}")
+        if not hmac.compare_digest(payload[:96], cookie):
+            raise ProtocolError("VOCH carries a wrong cookie")
+        self._key = crypto_box_beforenm(client_short, server_short_sk)
+        self.session_key = self._key
+        voch_nonce = payload[96:104]
+        try:
+            vouch = crypto_box_open_afternm(
+                payload[104:], b"CurveCP-client-I" + voch_nonce, self._key
+            )
+        except CryptoError as err:
+            raise ProtocolError("Cannot decrypt VOCH") from err
+        self._accept_peer_nonce(voch_nonce)
+        client_long = vouch[:32]
+        try:
+            vouched = crypto_box_open(
+                vouch[48:96], b"CurveCPV" + vouch[32:48], client_long, self._sk
+            )
+        except CryptoError as err:
+            raise ProtocolError("Cannot decrypt the vouch") from err
+        if vouched != client_short:
+            raise ProtocolError("VOCH does not vouch for the HELO key")
+        self.remote_key = client_long
+
+        # REDY with one zero byte: the iOS app drops the call if REDY is empty
+        nonce = self._next_nonce(b"CurveCP-server-R")
+        self._write_packet(CMD_REDY, nonce[16:] + crypto_box_afternm(b"\x00", nonce, self._key))
+        await self._writer.drain()
+
+    def _accept_peer_nonce(self, nonce: bytes) -> None:
+        value = int.from_bytes(nonce, "big")
+        if value <= self._last_peer_nonce:
+            raise ProtocolError("Replayed or out-of-order packet")
+        self._last_peer_nonce = value
+
     def _decrypt(self, payload: bytes, prefix: bytes) -> bytes:
         assert self._key is not None
         try:
@@ -229,7 +342,11 @@ class Tunnel:
     async def send(self, data: bytes) -> None:
         """Send one encrypted message."""
         assert self._key is not None
-        nonce = self._next_nonce(b"CurveCP-client-M")
+        if len(data) > MAX_MESSAGE_SIZE:
+            raise SDGError(
+                f"A message of {len(data)} bytes does not fit one frame (max {MAX_MESSAGE_SIZE})"
+            )
+        nonce = self._next_nonce(self._send_prefix)
         plain = len(data).to_bytes(2, "big") + data
         box = crypto_box_afternm(plain, nonce, self._key)
         self._write_packet(CMD_MESG, nonce[16:] + box)
@@ -240,7 +357,10 @@ class Tunnel:
         while True:
             command, payload = await self._read_packet()
             if command == CMD_MESG:
-                plain = self._decrypt(payload, b"CurveCP-server-M")
+                plain = self._decrypt(payload, self._recv_prefix)
+                if self._check_peer_nonce:
+                    # After decrypting, so a forged packet cannot move the counter
+                    self._accept_peer_nonce(payload[:8])
                 size = int.from_bytes(plain[:2], "big")
                 return plain[2 : 2 + size]
             _LOGGER.debug("Ignoring unexpected packet %r", command)

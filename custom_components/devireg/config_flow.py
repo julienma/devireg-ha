@@ -7,12 +7,26 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 import voluptuous as vol
 
-from .api import AppClosedConnection, CannotConnect, DeviRegError, InvalidOtp, Room, pair
+from .api import (
+    AppClosedConnection,
+    CannotConnect,
+    DeviRegError,
+    InvalidOtp,
+    PairingResult,
+    Room,
+    pair,
+)
 from .const import (
     CONF_ADDON_CONFIG,
     CONF_HOUSE_NAME,
@@ -83,6 +97,10 @@ def _parse_addon_config(text: str) -> tuple[str, str, list[Room]]:
     return private_key, str(config.get("houseName") or "DEVIreg"), rooms
 
 
+def _rooms_data(rooms: list[Room]) -> list[dict[str, str]]:
+    return [{CONF_PEER_ID: room.peer_id, CONF_NAME: room.name} for room in rooms]
+
+
 class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
     """Pair Home Assistant with a house shared from the DEVIsmart app."""
 
@@ -108,33 +126,100 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            try:
-                result = await pair(
-                    user_input[CONF_OTP],
-                    user_input[CONF_USER_NAME],
-                    private_key=self._private_key,
-                )
-            except InvalidOtp:
-                errors["base"] = "invalid_otp"
-            except AppClosedConnection as err:
-                _LOGGER.warning("Pairing failed: %s (%s)", err, err.__cause__)
-                errors["base"] = "app_refused"
-            except CannotConnect as err:
-                _LOGGER.warning("Pairing failed: %s", err)
-                errors["base"] = "cannot_connect"
-            except DeviRegError:
-                errors["base"] = "no_thermostats"
-            except Exception:
-                _LOGGER.exception("Unexpected error while pairing")
-                errors["base"] = "unknown"
-            else:
+            result, error = await self._pair(user_input, self._private_key)
+            if result is not None:
                 return await self._create_house(
                     result.private_key, result.house_name, result.rooms
                 )
+            errors["base"] = error
 
         return self.async_show_form(
             step_id="pair", data_schema=STEP_PAIR_SCHEMA, errors=errors
         )
+
+    async def _pair(
+        self, user_input: dict[str, Any], private_key: bytes
+    ) -> tuple[PairingResult | None, str]:
+        """Pair with the code entered: (result, "") or (None, error key)."""
+        try:
+            result = await pair(
+                user_input[CONF_OTP], user_input[CONF_USER_NAME], private_key=private_key
+            )
+        except InvalidOtp:
+            return None, "invalid_otp"
+        except AppClosedConnection as err:
+            _LOGGER.warning("Pairing failed: %s (%s)", err, err.__cause__)
+            return None, "app_refused"
+        except CannotConnect as err:
+            _LOGGER.warning("Pairing failed: %s", err)
+            return None, "cannot_connect"
+        except DeviRegError:
+            return None, "no_thermostats"
+        except Exception:
+            _LOGGER.exception("Unexpected error while pairing")
+            return None, "unknown"
+        return result, ""
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pair a house again with its own key, to refresh its thermostats."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            # A house waiting to retry its setup would connect mid-pairing: stop it too
+            loaded = entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
+            updated = False
+            if loaded:
+                # Same key: the house's own grid connection could get the app's
+                # call or the registration meant for this pairing
+                await self.hass.config_entries.async_unload(entry.entry_id)
+            try:
+                result, error = await self._pair(
+                    user_input, bytes.fromhex(entry.data[CONF_PRIVATE_KEY])
+                )
+                if result is None:
+                    errors["base"] = error
+                else:
+                    if reason := self._reconfigure_refusal(entry, result.rooms):
+                        return self.async_abort(reason=reason)
+                    # The title follows the house name unless the user renamed it
+                    renamed = entry.title != entry.data.get(CONF_HOUSE_NAME)
+                    self.hass.config_entries.async_update_entry(
+                        entry,
+                        title=entry.title if renamed else result.house_name,
+                        data={
+                            **entry.data,
+                            CONF_HOUSE_NAME: result.house_name,
+                            CONF_ROOMS: _rooms_data(result.rooms),
+                        },
+                    )
+                    updated = True
+                    return self.async_abort(reason="reconfigure_successful")
+            finally:
+                # Back on line whatever happened, even if the flow was
+                # cancelled, with the new list when there is one
+                if loaded or updated:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=STEP_PAIR_SCHEMA, errors=errors
+        )
+
+    def _reconfigure_refusal(self, entry: ConfigEntry, rooms: list[Room]) -> str | None:
+        """Why the house received cannot replace the entry's, if it cannot."""
+        own = {room[CONF_PEER_ID] for room in entry.data[CONF_ROOMS]}
+        if not own & {room.peer_id for room in rooms}:
+            return "wrong_house"
+        others = {
+            room[CONF_PEER_ID]
+            for other in self._async_current_entries()
+            if other.entry_id != entry.entry_id
+            for room in other.data.get(CONF_ROOMS, [])
+        }
+        if any(room.peer_id in others for room in rooms):
+            return "already_configured"
+        return None
 
     async def async_step_import_addon(
         self, user_input: dict[str, Any] | None = None
@@ -174,7 +259,7 @@ class DeviRegConfigFlow(ConfigFlow, domain=DOMAIN):
             data={
                 CONF_PRIVATE_KEY: private_key,
                 CONF_HOUSE_NAME: house_name,
-                CONF_ROOMS: [{CONF_PEER_ID: room.peer_id, CONF_NAME: room.name} for room in rooms],
+                CONF_ROOMS: _rooms_data(rooms),
             },
         )
 

@@ -21,7 +21,59 @@ from nacl.bindings import (
 )
 
 from custom_components.devireg.sdg import proto
+from custom_components.devireg.sdg.grid import PROTOCOL_CONFIGURATION
 from custom_components.devireg.sdg.tunnel import PACKET_MAGIC
+
+
+def incoming_call(
+    call_id: int | None,
+    peer_id: str,
+    protocol: str = PROTOCOL_CONFIGURATION,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 1,
+    tunnel_id: bytes = b"callback",
+) -> bytes:
+    """Message 12 as the grid sends it, type byte included. No call_id: field left out."""
+    endpoint = proto.encode([(1, proto.LENGTH, host), (2, proto.VARINT, port)])
+    peer = proto.encode(
+        [(3, proto.LENGTH, peer_id), (4, proto.LENGTH, endpoint), (5, proto.LENGTH, tunnel_id)]
+    )
+    fields: list = [] if call_id is None else [(1, proto.VARINT, call_id)]
+    fields += [(2, proto.LENGTH, peer), (3, proto.LENGTH, protocol)]
+    return b"\x0c" + proto.encode(fields)
+
+
+def repeated(data: bytes, number: int) -> list[bytes]:
+    """All values of a repeated length-delimited field (proto.decode keeps the last)."""
+    values, pos = [], 0
+
+    def varint() -> int:
+        nonlocal pos
+        result = shift = 0
+        while True:
+            byte = data[pos]
+            pos += 1
+            result |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return result
+            shift += 7
+
+    while pos < len(data):
+        key = varint()
+        field, wire = key >> 3, key & 7
+        if wire == proto.VARINT:
+            varint()
+        elif wire == proto.LENGTH:
+            size = varint()
+            if field == number:
+                values.append(data[pos : pos + size])
+            pos += size
+        elif wire == proto.FIXED32:
+            pos += 4
+        else:
+            pos += 8
+    return values
 
 
 def tolerate_hang_ups(handler):
@@ -105,6 +157,86 @@ class ServerTunnel:
         return plain[2 : 2 + int.from_bytes(plain[:2], "big")]
 
 
+class FakeCaller:
+    """The client side of a call to us, as the iOS app runs it from the relay.
+
+    The knobs make it misbehave, to test Tunnel.accept's checks.
+    """
+
+    def __init__(self, keypair: tuple[bytes, bytes] | None = None) -> None:
+        self.keypair = keypair or crypto_box_keypair()
+        self.tunnel_ids: list[bytes] = []
+        self.redy: bytes | None = None
+        # Box HELO for this key instead of the server's
+        self.helo_for: bytes | None = None
+        # Send back a cookie other than the server's
+        self.wrong_cookie = False
+        # Vouch for another short-term key than the one in HELO
+        self.vouch_other_key = False
+        # Send every message twice
+        self.replay = False
+        self.nonce = 0
+        self.key: bytes | None = None
+        self.framing: ServerTunnel | None = None
+
+    def _next_nonce(self, prefix: bytes) -> bytes:
+        nonce = prefix + self.nonce.to_bytes(8, "big")
+        self.nonce += 1
+        return nonce
+
+    async def connect(self, reader, writer) -> bool:
+        """Answer the forward request and run the handshake. False: the server hung up."""
+        framing = self.framing = ServerTunnel(reader, writer, self.keypair)
+        self.nonce = 0
+        frame = await framing.frame()
+        assert frame[0] == 0  # MSG_FORWARD_REMOTE, from the accepting side too
+        self.tunnel_ids.append(proto.decode(frame[1:])[4])
+        framing.write_frame(b"\x01")  # FORWARD_HOLD, ignored
+        framing.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
+        try:
+            framing.write_packet(b"TELL", b"")
+            server_pk = (await framing.packet(b"WELC"))[:32]
+            temp_pk, temp_sk = crypto_box_keypair()
+            n = self._next_nonce(b"CurveCP-client-H")
+            box = crypto_box(bytes(64), n, self.helo_for or server_pk, temp_sk)
+            framing.write_packet(b"HELO", temp_pk + n[16:] + box)
+
+            cook = await framing.packet(b"COOK")
+            plain = crypto_box_open(cook[16:], b"CurveCPK" + cook[:16], server_pk, temp_sk)
+            short_pk, cookie = plain[:32], plain[32:128]
+            if self.wrong_cookie:
+                cookie = bytes(96)
+            self.key = crypto_box_beforenm(short_pk, temp_sk)
+            vouched = crypto_box_keypair()[0] if self.vouch_other_key else temp_pk
+            vouch_nonce = b"CurveCPV" + os.urandom(16)
+            inner = crypto_box(vouched, vouch_nonce, server_pk, self.keypair[1])
+            outer = self.keypair[0] + vouch_nonce[8:] + inner + b"\x00"
+            n = self._next_nonce(b"CurveCP-client-I")
+            framing.write_packet(b"VOCH", cookie + n[16:] + crypto_box_afternm(outer, n, self.key))
+
+            redy = await framing.packet(b"REDY")
+            self.redy = crypto_box_open_afternm(
+                redy[8:], b"CurveCP-server-R" + redy[:8], self.key
+            )
+            return True
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return False
+
+    async def send(self, data: bytes) -> None:
+        assert self.framing is not None and self.key is not None
+        n = self._next_nonce(b"CurveCP-client-M")
+        payload = n[16:] + crypto_box_afternm(len(data).to_bytes(2, "big") + data, n, self.key)
+        for _ in range(2 if self.replay else 1):
+            self.framing.write_packet(b"MESG", payload)
+        await self.framing.writer.drain()
+
+    async def recv(self) -> bytes:
+        assert self.framing is not None and self.key is not None
+        payload = await self.framing.packet(b"MESG")
+        plain = crypto_box_open_afternm(payload[8:], b"CurveCP-server-M" + payload[:8], self.key)
+        return plain[2 : 2 + int.from_bytes(plain[:2], "big")]
+
+
 class FakeThermostat:
     """Answers on the relay port as a DEVIreg Smart thermostat."""
 
@@ -175,6 +307,8 @@ class FakePhone(FakeThermostat):
         super().__init__(b"")
         self.house = house
         self.hang_ups = hang_ups
+        # Take the request and never answer, keeping the call open
+        self.silent = False
 
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
@@ -185,12 +319,73 @@ class FakePhone(FakeThermostat):
         await tunnel.handshake()
         self.received.append(await tunnel.recv())
         self.got_data.set()
+        if self.silent:
+            await reader.read()  # until we hang up
+            writer.close()
+            return
         if self.house is not None and len(self.received) > self.hang_ups:
             body = json.dumps(self.house).encode()
             await tunnel.send(bytes(4) + len(body).to_bytes(4, "little") + body[:10])
             await tunnel.send(body[10:])
             await writer.drain()
         writer.close()
+
+
+class FakeIPhone(FakePhone):
+    """The iOS app: hangs up on our call, and calls us back with the house instead.
+
+    The fake grid passes the call on only once we registered the phone
+    (message 22), like the real grid, and like the real app the call is
+    dropped unless REDY holds a single zero byte. caller_keypair makes the
+    call come from another key than the paired one; stall makes the app take
+    the request and never answer.
+    """
+
+    def __init__(self, house: dict, caller_keypair: tuple[bytes, bytes] | None = None):
+        super().__init__(house)
+        self.caller = FakeCaller(caller_keypair or self.keypair)
+        self.stall = False
+        self.answered = asyncio.Event()
+        # The first call comes from a key that is not the paired one, then the
+        # app calls again (the fake grid sends a second call)
+        self.bad_first_call = False
+        self.callbacks = 0
+
+    @property
+    def redy(self) -> bytes | None:
+        return self.caller.redy
+
+    @tolerate_hang_ups
+    async def handle(self, reader, writer) -> None:
+        """Our call: read the request and hang up without an answer."""
+        tunnel = ServerTunnel(reader, writer, self.keypair)
+        await tunnel.frame()
+        tunnel.write_frame(b"\x02" + proto.encode([(1, proto.LENGTH, "Mdg-NaCl/binary")]))
+        await tunnel.handshake()
+        self.received.append(await tunnel.recv())
+        writer.close()
+
+    @tolerate_hang_ups
+    async def handle_callback(self, reader, writer) -> None:
+        """The relay end of the app's own call to us."""
+        self.callbacks += 1
+        if self.bad_first_call and self.callbacks == 1:
+            await FakeCaller().connect(reader, writer)
+            writer.close()
+            return
+        try:
+            if not await self.caller.connect(reader, writer) or self.caller.redy != b"\x00":
+                return
+            self.received.append(await self.caller.recv())
+            if self.stall:
+                await reader.read()  # until we hang up
+                return
+            body = json.dumps(self.house).encode()
+            await self.caller.send(bytes(4) + len(body).to_bytes(4, "little") + body[:10])
+            await self.caller.send(body[10:])
+            self.answered.set()
+        finally:
+            writer.close()
 
 
 class FakeGrid:
@@ -210,20 +405,47 @@ class FakeGrid:
         self.mute = False
         # When set, calls to any other peer than the thermostat are refused (code 1)
         self.refuse_unknown_peers = False
+        # Peer IDs we registered with message 22, in order
+        self.pairings: list[list[bytes]] = []
+        # Before the iPhone's call, a stranger calls us
+        self.stranger_calls_first = False
 
     async def start(self) -> list[tuple[str, int]]:
         self._grid = await asyncio.start_server(self.handle, "127.0.0.1", 0)
         self._relay = await asyncio.start_server(self.thermostat.handle, "127.0.0.1", 0)
         self.relay_port = self._relay.sockets[0].getsockname()[1]
+        self._callback_relay = None
+        if isinstance(self.thermostat, FakeIPhone):
+            self._callback_relay = await asyncio.start_server(
+                self.thermostat.handle_callback, "127.0.0.1", 0
+            )
+            self.callback_port = self._callback_relay.sockets[0].getsockname()[1]
         return [("127.0.0.1", self._grid.sockets[0].getsockname()[1])]
 
     async def stop(self) -> None:
         self._grid.close()
         self._relay.close()
+        if self._callback_relay:
+            self._callback_relay.close()
 
     async def push(self, data: bytes) -> None:
         """Send a raw control message to the connected client."""
         await self.client_tunnel.send(data)
+
+    async def _iphone_calls_back(self) -> None:
+        await asyncio.sleep(0.05)  # the app calls about 20 ms after the pairing result
+        if self.stranger_calls_first:
+            await self.client_tunnel.send(
+                incoming_call(8, "ee" * 32, port=self.callback_port, tunnel_id=b"stranger")
+            )
+        await self.client_tunnel.send(
+            incoming_call(9, self.thermostat.peer_id, port=self.callback_port)
+        )
+        if self.thermostat.bad_first_call:
+            await asyncio.sleep(0.2)  # the app tries again a little later
+            await self.client_tunnel.send(
+                incoming_call(10, self.thermostat.peer_id, port=self.callback_port)
+            )
 
     @tolerate_hang_ups
     async def handle(self, reader, writer) -> None:
@@ -244,19 +466,28 @@ class FakeGrid:
                     await tunnel.send(b"\x05" + proto.encode([(1, proto.VARINT, fields[1])]))
                 elif msg_type == 13:  # INCOMING_CALL_REPLY
                     self.call_replies.append(fields)
+                elif msg_type == 22:  # PAIRINGS
+                    peers = repeated(data[1:], 2)
+                    self.pairings.append(peers)
+                    await tunnel.send(b"\x15" + proto.encode([(1, proto.VARINT, fields.get(1, 0))]))
+                    if (
+                        isinstance(self.thermostat, FakeIPhone)
+                        and bytes.fromhex(self.thermostat.peer_id) in peers
+                    ):
+                        asyncio.get_running_loop().create_task(self._iphone_calls_back())
                 elif msg_type == 10:  # CALL_REMOTE
                     self.calls.append(fields)
                     self.call_times.append(asyncio.get_running_loop().time())
                     if self.call_back_protocol is not None:
-                        caller = proto.encode([(3, proto.LENGTH, self.thermostat.peer_id)])
-                        call = proto.encode(
-                            [
-                                (1, proto.VARINT, 7),
-                                (2, proto.LENGTH, caller),
-                                (3, proto.LENGTH, self.call_back_protocol),
-                            ]
+                        await tunnel.send(
+                            incoming_call(
+                                7,
+                                self.thermostat.peer_id,
+                                self.call_back_protocol,
+                                port=self.relay_port,
+                                tunnel_id=b"tunnel",
+                            )
                         )
-                        await tunnel.send(b"\x0c" + call)
                     unknown = bytes(fields[2]).decode() != self.thermostat.peer_id
                     if len(self.calls) <= self.refuse_calls or (
                         self.refuse_unknown_peers and unknown

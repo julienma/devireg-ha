@@ -43,7 +43,20 @@ Things to know:
 2. Go to Settings > Devices & services > Add integration > **DEVIreg Smart**.
 3. Choose *Pair with a code from the DEVIsmart app*. In the app, open Settings
    > Share house > Generate OTP, enter the code, and keep the app open until
-   pairing finishes. (Or import from the Devismart MQTT add-on, see above.)
+   pairing finishes. Pairing works with the Android and the iOS app. (Or
+   import from the Devismart MQTT add-on, see above.)
+
+### Thermostats added or removed later
+
+Pair the house again: Settings > Devices & services > DEVIreg Smart > ⋮ on
+the house > **Reconfigure**, with a new code from the app (Settings > Share
+house > Generate OTP). Home Assistant keeps its key, its entities and their
+history; the list of thermostats and the house name are refreshed. The
+thermostats are unavailable for about a minute meanwhile.
+
+A thermostat no longer in the house stays, unavailable, so nothing is lost if
+it went missing by mistake. Delete it from its device page (⋮ > Delete),
+offered once it has left the house.
 
 ## Entities (per thermostat)
 
