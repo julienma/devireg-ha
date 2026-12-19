@@ -81,6 +81,14 @@ ASCII prefix plus an 8-byte big-endian counter, or an 8-byte prefix plus 16 byte
   configured with *trusted server keys* and pins them. Thermostat tunnels are still authenticated
   end to end by the thermostat's own key (section 3). **[ref][fork]**
 
+**Accepting a call (server side)** **[ref][fork]** (`Tunnel.accept`, from soundvibe/ha-danfoss):
+after the forwarding request on the relay given in the call, the roles swap. `TELL` is optional and
+answered with `WELC` (our long-term key). `COOK` carries a random 96-byte cookie, checked when
+`VOCH` comes back. The vouch must be for the `HELO` short-term key; the caller's long-term key in it
+is authenticated. **`REDY` must hold one zero byte: the iOS app drops the call when it is empty.**
+The caller's nonces must strictly increase from `HELO` to every `MESG`; ours count from 0 over
+`REDY` and `MESG`, with the `server` prefixes.
+
 ## 3. Relay forwarding (peer tunnels)
 
 To reach a peer, the client asks the grid (`MSG_CALL_REMOTE`, section 4). The grid answers with a
@@ -114,8 +122,10 @@ Inside `MESG` packets on the grid connection, each message is `type (1 byte) ‖
 | 5 | `PONG` | → client | 1 sequence |
 | 10 | `CALL_REMOTE` | client → | 1 request ID, 2 peer ID (64 hex characters), 3 protocol name |
 | 11 | `REMOTE_REPLY` | → client | 1 request ID, 2 result (0 OK, 1 refused), 3 peer info `{3 peer ID, 4 server {1 host, 2 port}, 5 tunnel ID}` |
-| 12 | `INCOMING_CALL` | → client | 1 call ID, 2 peer info, 3 protocol |
+| 12 | `INCOMING_CALL` | → client | 1 call ID, 2 peer info {3 peer ID (hex), 4 server {1 host, 2 port}, 5 tunnel ID}, 3 protocol |
 | 13 | `INCOMING_CALL_REPLY` | client → | 1 call ID, 2 result (1 accept, 0 refuse) |
+| 21 | `PAIRINGS_REPLY` | → client | 1 sequence (confirms the list) |
+| 22 | `PAIRINGS` | client → | 1 sequence (per connection, from 0), 2 repeated peer ID (32 raw bytes, not hex): the peers that may call us; the whole list each time |
 | 32 | `PAIR_REMOTE` | client → | 1 request ID, 2 server part of the OTP |
 | 33 | `PAIR_REMOTE_REPLY` | → client | as `REMOTE_REPLY` |
 
@@ -136,9 +146,12 @@ Behaviour of this fork **[fork]** (`sdg/grid.py`), stricter than the references:
   (a thermostat reconnecting its own link). **[obs]** Refusals clear by themselves within 10 to 90 s.
 - Garbled `PONG` or `INCOMING_CALL`: ignored, grid kept (as OpenSDG). A garbled call reply cannot be
   matched to its call: the grid is closed, failing pending calls at once.
-- `INCOMING_CALL`: OpenSDG refuses (`result 0`), the Java port ignores it (logged as unhandled); this
-  fork ignores it like the Java port, reported to pair fine with the iOS app (not verified here), and
-  records the call for pairing diagnostics.
+- `INCOMING_CALL`: outside pairing, ignored without a reply (like the Java port; OpenSDG refuses
+  with `result 0`) and recorded for pairing diagnostics. While pairing, up to four calls are queued;
+  the paired phone's call on `dominion-configuration-1.0` is accepted, any other refused, and so are
+  calls beyond four and those still queued when pairing ends. **[fork]** (from soundvibe/ha-danfoss)
+- The grid forwards a call only from a peer the client listed with `PAIRINGS` (22). **[ref]**
+  (soundvibe/ha-danfoss, iOS pairing)
 
 **Grid servers.** The original libraries have four addresses; Danfoss runs eight (2026-11):
 `77.66.11.90`, `77.66.11.92`, `77.66.7.41`, `77.66.7.42`, `5.179.92.171`, `5.179.92.172`,
@@ -173,7 +186,8 @@ the client (local part); the rest (at least 4 digits) goes to the grid. **[ref]*
 5. The tunnel is closed. A wrong or expired code shows up as a refusal or a timeout.
 
 Pairing uses one of the thermostats' **10 sharing slots**. The official library limits a pairing
-window to 120 s.
+window to 120 s. Reconfigure pairs again with the same key (whether that takes another slot is not
+known yet).
 
 ## 6. House configuration from the phone
 
@@ -185,9 +199,15 @@ Right after pairing, the client calls the phone with `dominion-configuration-1.0
 - Response: the first message starts with 4 zero bytes and the total length (4 bytes, little-endian),
   then the JSON follows in as many messages as needed. Without that prefix the message is the whole JSON.
 - JSON: `houseName`, and `rooms[]` with `peerId` (thermostat, hex) and `roomName`, among other fields.
-- The app often refuses the first call (code 1) or hangs up; the fork retries within 60 s (upstream
-  issue #2). During that time the phone may call the client (`INCOMING_CALL`, protocol
-  `dominion-configuration-1.0`); see section 4.
+- The Android app waits for the client's call, and often refuses the first one (code 1) or hangs
+  up: the fork retries (upstream issue #2). The iOS app hangs up and **calls the client** instead,
+  on `dominion-configuration-1.0`, about 20 ms after the pairing result, which the grid forwards
+  only because the client registered the phone with `PAIRINGS` (22) before the challenge. The
+  client sends the same request on that call. **[ref][fork]** (soundvibe/ha-danfoss; upstream
+  `4fe0086`)
+- Both ways run at once, the first to deliver the house wins, within 60 s in total; the app's call
+  must come within 30 s and from the paired phone's key. The announced size is capped at 1 MiB; a
+  reply longer than announced is refused. **[fork]**
 
 The Devismart MQTT add-on stores the same identity in `devi_config.json` (`privateKey`, `peerId`,
 `rooms[].devicePeerID`); the fork can import it instead of pairing again.

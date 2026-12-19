@@ -1,6 +1,6 @@
 # iOS pairing, reconfigure and device removal
 
-Date: 2026-12-19. Status: design approved, not implemented.
+Date: 2026-12-19. Status: design approved; implemented in 0.1.11.0 (pre-release), hardware checks pending.
 
 ## Goal
 
@@ -75,7 +75,8 @@ on the relay given in the call:
 - The client's long-term key (authenticated by VOCH) must be the paired phone's; both keys are
   logged at debug, so a mismatch can be diagnosed (upstream `c27a63a` saw the iOS app present
   another key on *our* call to it).
-- `Tunnel.send` refuses a payload over 65,535 bytes with a clear error (today an `OverflowError`).
+- `Tunnel.send` refuses a message too big for one frame (over 65,501 bytes) with a clear error
+  (today an `OverflowError`).
 
 ## Getting the house (`fetch_house_config`)
 
@@ -134,7 +135,7 @@ on the relay given in the call:
   than the phone's; a replayed MESG; REDY carries one zero byte.
 - The 60 s limit holds when the app never calls; `PeerSilent` maps to `app_refused`.
 - Chunked reply: too big, zero, a chunk too long, cut short.
-- `Tunnel.send` over 65,535 bytes.
+- `Tunnel.send` over 65,501 bytes.
 - Reconfigure: keeps the key, replaces the rooms and house name, keeps the title, reloads; the
   connection is stopped then started again, also on failure; `wrong_house`; `already_configured`.
 - Device removal: allowed for a thermostat gone from the list, refused for one in it.
