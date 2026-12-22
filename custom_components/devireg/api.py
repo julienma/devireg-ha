@@ -77,6 +77,9 @@ SCHEDULE_ARRAYS = (Code.SCHEDULER_WEEK, Code.SCHEDULER_WEEK_2)
 SCHEDULE_SIZES = {Code.SCHEDULER_WEEK: 7 * 4, Code.SCHEDULER_WEEK_2: 7 * 6}
 PING_AFTER = 15
 STALE_AFTER = 30
+# Thermostats push about twice a second: silences longer than this are counted, to
+# learn how soon a silent connection can be called lost
+LONG_SILENCE = 10
 # A mode change waits this long at most for the thermostat to report the
 # requested state (usually well under a second through the cloud relay)
 STATE_CONFIRM_TIMEOUT = 5
@@ -390,6 +393,13 @@ class Thermostat:
         self._total_downtime = 0.0
         self._last_outage: float | None = None
         self._last_outage_error: str | None = None
+        # Silences the thermostat came back from, connections closed for their
+        # silence, and commands sent on a connection that said nothing more
+        self._longest_silence = 0.0
+        self._long_silences = 0
+        self._silent_drops = 0
+        self._unanswered = 0
+        self._commands_lost = 0
         # Base mode last seen on this connection, for pauses, vacations and off
         # (see base_mode)
         self._last_base: str | None = None
@@ -548,6 +558,9 @@ class Thermostat:
         self._close()
 
     def _close(self) -> None:
+        if not self._stopping:
+            self._commands_lost += self._unanswered
+        self._unanswered = 0
         if self._tunnel:
             self._tunnel.close()
             self._tunnel = None
@@ -593,6 +606,10 @@ class Thermostat:
             "last_outage_s": round(self._last_outage, 1) if self._last_outage is not None else None,
             "total_downtime_s": round(self._total_downtime + (current or 0), 1),
             "last_outage_error": self._last_outage_error,
+            "longest_silence_s": round(self._longest_silence, 1),
+            "long_silences": self._long_silences,
+            "silent_drops": self._silent_drops,
+            "commands_lost": self._commands_lost,
         }
 
     def _log_unavailable(self) -> None:
@@ -621,10 +638,17 @@ class Thermostat:
                     # Back only once it talks: a tunnel the thermostat closes
                     # at once is not a thermostat coming back
                     self._mark_connected()
+                else:
+                    self._note_silence(time.monotonic() - self._last_packet)
                 self._handle(data)
         finally:
             for task in helpers:
                 task.cancel()
+
+    def _note_silence(self, silence: float) -> None:
+        self._longest_silence = max(self._longest_silence, silence)
+        if silence > LONG_SILENCE:
+            self._long_silences += 1
 
     def _mark_connected(self) -> None:
         self.connected = True
@@ -660,6 +684,10 @@ class Thermostat:
             if idle > STALE_AFTER:
                 # Closing the tunnel ends the receive loop, which reconnects
                 _LOGGER.debug("Thermostat %s silent for %ds, reconnecting", self.name, idle)
+                if self._got_data:
+                    # One that never talked did not go silent: each retry of the
+                    # same outage would count again
+                    self._silent_drops += 1
                 tunnel.close()
                 return
             if idle > PING_AFTER:
@@ -672,6 +700,7 @@ class Thermostat:
 
     def _handle(self, data: bytes) -> None:
         self._last_packet = time.monotonic()
+        self._unanswered = 0
         self.messages_received += 1
         changed = False
         got_state = False
@@ -802,6 +831,7 @@ class Thermostat:
         except (OSError, SDGError) as err:
             # The receive loop notices the broken tunnel and reconnects
             raise DeviRegError(f"{self.name} did not get the command: {err}") from err
+        self._unanswered += 1
 
     async def set_value(self, code: Code, value: float | bool) -> None:
         kind = dominion.CODE_INFO[code][1]
