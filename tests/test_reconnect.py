@@ -176,3 +176,64 @@ async def test_outages_are_counted_for_the_diagnostics(socket_enabled, fast_reco
     finally:
         await house.stop()
         await grid.stop()
+
+
+async def test_a_command_sent_to_a_silent_thermostat_is_counted_as_lost(
+    socket_enabled, fast_reconnect, monkeypatch
+) -> None:
+    monkeypatch.setattr(api, "WATCHDOG_INTERVAL", 0.02)
+    monkeypatch.setattr(api, "STALE_AFTER", 0.3)
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        t = house.thermostats[thermostat.peer_id]
+        async with asyncio.timeout(5):
+            while not t.connected:
+                await asyncio.sleep(0.01)
+            await t.set_value(Code.SCHEDULER_SETPOINT_COMFORT, 20)
+            while t.connection_stats()["silent_drops"] < 1 or t.connected:
+                await asyncio.sleep(0.01)
+        assert t.connection_stats()["commands_lost"] == 1
+    finally:
+        await house.stop()
+        await grid.stop()
+    # Closing on purpose loses nothing
+    assert t.connection_stats()["commands_lost"] == 1
+
+
+async def test_an_answered_command_is_not_lost_and_silences_are_measured(
+    socket_enabled, fast_reconnect, monkeypatch
+) -> None:
+    monkeypatch.setattr(api, "LONG_SILENCE", 0.1)
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        t = house.thermostats[thermostat.peer_id]
+        async with asyncio.timeout(5):
+            while not t.connected:
+                await asyncio.sleep(0.01)
+            await t.set_value(Code.SCHEDULER_SETPOINT_COMFORT, 20)
+            await asyncio.sleep(0.2)
+            received = t.messages_received
+            await thermostat.tunnel.send(INITIAL)
+            while t.messages_received == received:
+                await asyncio.sleep(0.01)
+            thermostat.tunnel.writer.close()
+            while t.connected:
+                await asyncio.sleep(0.01)
+        stats = t.connection_stats()
+        assert stats["commands_lost"] == 0
+        assert stats["silent_drops"] == 0
+        assert stats["long_silences"] == 1
+        assert 0.2 <= stats["longest_silence_s"] < 2
+    finally:
+        await house.stop()
+        await grid.stop()

@@ -79,7 +79,9 @@ power, so their energy sensors stay empty.
 
 Measured temperatures are shown to a tenth of a degree (thermostats report
 hundredths, which are noise). The diagnostics download includes, per
-thermostat, the number and duration of outages since Home Assistant started.
+thermostat, the number and duration of outages since Home Assistant started,
+its longest silences, and the commands sent just before a connection was lost
+without any answer.
 
 For thermostats that keep going offline, three diagnostic sensors (disabled
 by default) show the firmware's Wi-Fi disconnections, cloud disconnections and
