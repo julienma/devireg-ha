@@ -237,3 +237,28 @@ async def test_an_answered_command_is_not_lost_and_silences_are_measured(
     finally:
         await house.stop()
         await grid.stop()
+
+
+async def test_a_connection_that_never_talked_is_not_a_silent_drop(
+    socket_enabled, fast_reconnect, monkeypatch
+) -> None:
+    """Else every retry of one outage adds a silent drop."""
+    monkeypatch.setattr(api, "WATCHDOG_INTERVAL", 0.02)
+    monkeypatch.setattr(api, "STALE_AFTER", 0.1)
+    thermostat = FakeThermostat(INITIAL)
+    thermostat.mute = True
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        async with asyncio.timeout(5):
+            while len(grid.calls) < 3:
+                await asyncio.sleep(0.01)
+        stats = house.thermostats[thermostat.peer_id].connection_stats()
+        assert stats["outages"] == 1
+        assert stats["silent_drops"] == 0
+    finally:
+        await house.stop()
+        await grid.stop()

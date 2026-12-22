@@ -684,7 +684,10 @@ class Thermostat:
             if idle > STALE_AFTER:
                 # Closing the tunnel ends the receive loop, which reconnects
                 _LOGGER.debug("Thermostat %s silent for %ds, reconnecting", self.name, idle)
-                self._silent_drops += 1
+                if self._got_data:
+                    # One that never talked did not go silent: each retry of the
+                    # same outage would count again
+                    self._silent_drops += 1
                 tunnel.close()
                 return
             if idle > PING_AFTER:

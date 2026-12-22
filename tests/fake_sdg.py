@@ -263,6 +263,8 @@ class FakeThermostat:
         self.hang_up = False
         # Hang up right after the handshake, before sending anything
         self.hang_up_at_once = False
+        # Keep the connection open after the handshake without ever sending anything
+        self.mute = False
         # Answer the read-back of the schedule arrays written, as the thermostat does;
         # off to hold the answer and push it by hand
         self.answer_schedule_reads = True
@@ -301,7 +303,8 @@ class FakeThermostat:
         if self.hang_up_at_once:
             writer.close()
             return
-        await tunnel.send(b"\x00" + self.initial)  # leading garbage byte quirk
+        if not self.mute:
+            await tunnel.send(b"\x00" + self.initial)  # leading garbage byte quirk
         if self.hang_up:
             writer.close()
             return
