@@ -824,14 +824,18 @@ class Thermostat:
         """
         if not self._tunnel or not self.connected:
             raise DeviRegError(f"{self.name} is not connected")
+        # Counted before the send: its answer can be handled while send() awaits,
+        # and counting after would mark an answered command as unanswered
+        self._unanswered += 1
         try:
             await self._tunnel.send(
                 data + b"".join(dominion.read_request(code) for code in read_back)
             )
         except (OSError, SDGError) as err:
+            # Not sent: not a command lost with the connection
+            self._unanswered = max(0, self._unanswered - 1)
             # The receive loop notices the broken tunnel and reconnects
             raise DeviRegError(f"{self.name} did not get the command: {err}") from err
-        self._unanswered += 1
 
     async def set_value(self, code: Code, value: float | bool) -> None:
         kind = dominion.CODE_INFO[code][1]

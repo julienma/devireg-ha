@@ -239,6 +239,41 @@ async def test_an_answered_command_is_not_lost_and_silences_are_measured(
         await grid.stop()
 
 
+async def test_a_command_answered_while_it_is_sent_is_not_lost(
+    socket_enabled, fast_reconnect, monkeypatch
+) -> None:
+    """A send that waits for the socket lets the receive loop run first."""
+    thermostat = FakeThermostat(INITIAL)
+    grid = FakeGrid(thermostat)
+    house = DeviRegHouse(
+        generate_private_key().hex(), [Room(thermostat.peer_id, "Bathroom")], await grid.start()
+    )
+    try:
+        await house.start()
+        t = house.thermostats[thermostat.peer_id]
+        async with asyncio.timeout(5):
+            while not t.connected:
+                await asyncio.sleep(0.01)
+            send = t._tunnel.send
+
+            async def slow_send(data: bytes) -> None:
+                received = t.messages_received
+                await send(data)
+                await thermostat.tunnel.send(INITIAL)
+                while t.messages_received == received:
+                    await asyncio.sleep(0.01)
+
+            monkeypatch.setattr(t._tunnel, "send", slow_send)
+            await t.set_value(Code.SCHEDULER_SETPOINT_COMFORT, 20)
+            thermostat.tunnel.writer.close()
+            while t.connected:
+                await asyncio.sleep(0.01)
+        assert t.connection_stats()["commands_lost"] == 0
+    finally:
+        await house.stop()
+        await grid.stop()
+
+
 async def test_a_connection_that_never_talked_is_not_a_silent_drop(
     socket_enabled, fast_reconnect, monkeypatch
 ) -> None:
