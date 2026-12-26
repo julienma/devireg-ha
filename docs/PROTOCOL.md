@@ -339,7 +339,8 @@ Setpoint of the current state: manual → `SETPOINT_MANUAL`, at home → `SETPOI
 
 **The thermostat's setpoint screen** **[obs]**: waking the screen and pressing again shows the setpoint;
 leaving that screen **always saves the value shown** as an override (state 8), even if the knob was not
-turned, even from the schedule. The value shown for an override only follows `SETPOINT_TEMPORARY` if
+turned, even from the schedule. On a DEVIreg Touch (2026-12-23), the first press showed the measured
+temperature and the second one the blinking setpoint, with the override reported at once. The value shown for an override only follows `SETPOINT_TEMPORARY` if
 it was written while the thermostat was already in override. Written the other way round
 (`SETPOINT_TEMPORARY`, then command 6), the screen shows the period setpoint, and merely looking at
 it replaces the override with the period setpoint. After a setpoint written in override, the

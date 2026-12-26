@@ -126,6 +126,10 @@ the app.
   which you can do with the *Comfort temperature* and *Economy temperature* entities. In Manual it
   changes the manual setpoint. It is refused during a pause, a vacation (use the *Frost protection
   temperature* or *Vacation temperature* entity, a durable setting) and while Off.
+- Looking at the setpoint on the thermostat itself also sets an override: the first press shows the
+  measured temperature, the second one the setpoint, and the thermostat then holds the value shown
+  until the next schedule period, even if you do not change it. That can replace a temperature set
+  from Home Assistant.
 - A mode or preset change returns once the thermostat reports the requested state (5 s at most), so
   a script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
   the mode first.
