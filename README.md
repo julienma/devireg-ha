@@ -90,7 +90,10 @@ restarted: on a healthy thermostat they stay near 0. On one that keeps going
 offline they can climb every 7 to 8 seconds, around 11,000 a day: the
 thermostat keeps failing to reconnect to the Danfoss server, even while Home
 Assistant still reaches it, and it restarts on its own a few times a day. Home
-Assistant sees those restarts as outages of a minute or so. A thermostat clock
+Assistant sees those restarts as outages of one to three minutes. The Danfoss
+server closes these connections; nothing in Home Assistant or on your network
+is known to fix it (see [the protocol notes](docs/PROTOCOL.md#9-limits-and-behaviour)).
+A thermostat clock
 that drifts by more than 2 minutes, which shifts its weekly schedule, is
 reported once in the log.
 

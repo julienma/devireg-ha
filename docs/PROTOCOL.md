@@ -129,6 +129,19 @@ Inside `MESG` packets on the grid connection, each message is `type (1 byte) ‖
 | 32 | `PAIR_REMOTE` | client → | 1 request ID, 2 server part of the OTP |
 | 33 | `PAIR_REMOTE_REPLY` | → client | as `REMOTE_REPLY` |
 
+The official library also knows these types, found by decompiling its Android build (`libmdglib.so`,
+2026-12-24). This fork neither sends nor handles them, and their fields were not all decoded:
+
+| Type | Purpose | Direction |
+|---|---|---|
+| 2 | disconnect | → client |
+| 3 | redirect to another server: host, port, delay | → client |
+| 30 | pairing | client → |
+| 31 | token for a local pairing | → client |
+| 53 | batch of secure log entries; never answered | client → |
+| 80 | invoke a service | client → |
+| 83 | register a push notification token | client → |
+
 Session:
 1. Handshake, then the client sends `PROTOCOL_VERSION`; the server answers with its own, which
    must have the same magic and version 1.0.
@@ -157,6 +170,9 @@ Behaviour of this fork **[fork]** (`sdg/grid.py`), stricter than the references:
 `77.66.11.90`, `77.66.11.92`, `77.66.7.41`, `77.66.7.42`, `5.179.92.171`, `5.179.92.172`,
 `5.179.92.180`, `5.179.92.182`, port 443. The DNS name `mdg-danfoss.hosted.trifork.com` (IPv4) is the
 source of truth; the fork merges its answer with the built-in list and shuffles the order. **[obs][fork]**
+The same addresses also serve as relays (section 3), so blocking one in a firewall can cut tunnels
+too **[obs]**. The official library first tries the last server that accepted its login (decompiled
+library).
 
 ## 5. Pairing with a one-time code
 
@@ -552,11 +568,24 @@ not their payload ("[n bytes hidden]").
   up by 1 (the firmware keeps failing to reconnect to the server while the relay tunnel still works);
   room, floor, top, bottom and uncompensated temperatures every ~20 s, in hundredths of a degree; Wi-Fi strength regularly; any changed setting or state at once.
   Energy and other counters are **not** pushed: read them (the fork polls every 5 minutes).
-- **Thermostats briefly leave the grid** [obs]: some thermostats drop their own cloud link several times
-  a day ("connection closed by peer", then code 1 refusals for 10–90 s). Real outages last 25–80 s.
-  They are restarts: `SYSTEM_RUNTIME_INFO_SYSTEM_RESETS` goes up by 1 in the same hour, 2–3 times a day
-  on the thermostats whose server disconnect count climbs, about once a day or less elsewhere
-  (2026-12-13). Wi-Fi disconnections: 0 or 1 on every thermostat.
+- **Thermostats briefly leave the grid** [obs]: some thermostats go offline several times a day
+  ("connection closed by peer", then code 1 refusals until they are back). These are restarts:
+  `SYSTEM_RUNTIME_INFO_SYSTEM_RESETS` goes up by 1 in the same hour, 2–3 times a day on the thermostats
+  whose server disconnect count climbs, about once a day or less elsewhere (2026-12-13). Measured over
+  25 h (2026-12-23): 13 outages on four of the seven thermostats, 93 s on average, some over 2 min 30.
+  Wi-Fi disconnections: 0 or 1 on every thermostat.
+- **Why they restart: the server hangs up on them** [obs] (2026-12-24, firewall flows of seven
+  thermostats and a packet capture of one). On an affected thermostat, the login to the grid completes
+  (handshake, then an exchange of messages), then the server closes the TCP connection 4.0–4.6 s after
+  it starts. The thermostat tries again, every ~7.6 s, for hours. Relay tunnels are not affected, so
+  clients keep working. After about 10 h of this the thermostat restarts, probably a firmware watchdog;
+  one whose session holds does not. The reason is unknown, as the messages are encrypted. What is known:
+  - it is not one bad server: two thermostats were turned away by all eight, others changed server and
+    still failed, and one recovered on the server that had been refusing it;
+  - it is not the local network: nothing was blocked, DNS was right, and two thermostats on the same
+    network never fail;
+  - it comes and goes: a session can hold for most of a day, then fail again, without a restart;
+  - nothing a client of the thermostat does is known to cause or prevent it.
 - **No local control.** The official library can call a peer on the LAN (`mdg_place_call_local`), but
   its docs only describe unpaired local callers for bootstrap / access-point mode (the DEVIComm demo
   uses protocol `wifi-bootstrap`, "DeviSmart app uses this when connecting locally"). Tried in 2026-12
@@ -596,7 +625,7 @@ not their payload ("[n bytes hidden]").
 
 Hardware observations come from the debug logs of seven thermostats (Danfoss-branded ECtemp Smart,
 the twin of the DEVIreg Smart; firmware 1.0.127) and the Devismart MQTT add-on logs,
-November–December 2026. The first four repositories were checked
+November–December 2026, plus the firewall flows and packet capture of section 9. The first four repositories were checked
 at the commits listed; `narolski/devismart` and the upstream were not re-checked for this document.
 
 ### Related projects
