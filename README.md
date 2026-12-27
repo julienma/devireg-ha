@@ -90,7 +90,10 @@ restarted: on a healthy thermostat they stay near 0. On one that keeps going
 offline they can climb every 7 to 8 seconds, around 11,000 a day: the
 thermostat keeps failing to reconnect to the Danfoss server, even while Home
 Assistant still reaches it, and it restarts on its own a few times a day. Home
-Assistant sees those restarts as outages of a minute or so. A thermostat clock
+Assistant sees those restarts as outages of one to three minutes. The Danfoss
+server closes these connections; nothing in Home Assistant or on your network
+is known to fix it (see [the protocol notes](docs/PROTOCOL.md#9-limits-and-behaviour)).
+A thermostat clock
 that drifts by more than 2 minutes, which shifts its weekly schedule, is
 reported once in the log.
 
@@ -126,6 +129,10 @@ the app.
   which you can do with the *Comfort temperature* and *Economy temperature* entities. In Manual it
   changes the manual setpoint. It is refused during a pause, a vacation (use the *Frost protection
   temperature* or *Vacation temperature* entity, a durable setting) and while Off.
+- Looking at the setpoint on the thermostat itself also sets an override: the first press shows the
+  measured temperature, the second one the setpoint, and the thermostat then holds the value shown
+  until the next schedule period, even if you do not change it. That can replace a temperature set
+  from Home Assistant.
 - A mode or preset change returns once the thermostat reports the requested state (5 s at most), so
   a script can set a temperature right after it. `climate.set_temperature` with an `hvac_mode` changes
   the mode first.
