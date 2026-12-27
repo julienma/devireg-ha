@@ -569,21 +569,22 @@ not their payload ("[n bytes hidden]").
   room, floor, top, bottom and uncompensated temperatures every ~20 s, in hundredths of a degree; Wi-Fi strength regularly; any changed setting or state at once.
   Energy and other counters are **not** pushed: read them (the fork polls every 5 minutes).
 - **Thermostats briefly leave the grid** [obs]: some thermostats go offline several times a day
-  ("connection closed by peer", then code 1 refusals until they are back). These are restarts:
+  ("connection closed by peer", then code 1 refusals until they are back). Most are restarts:
   `SYSTEM_RUNTIME_INFO_SYSTEM_RESETS` goes up by 1 in the same hour, 2–3 times a day on the thermostats
   whose server disconnect count climbs, about once a day or less elsewhere (2026-12-13). Measured over
-  25 h (2026-12-23): 13 outages on four of the seven thermostats, 93 s on average, some over 2 min 30.
+  25 h (2026-12-23): 13 outages on four of the seven thermostats, for 8 restarts; 93 s on average, some
+  over 2 min 30.
   Wi-Fi disconnections: 0 or 1 on every thermostat.
 - **Why they restart: the server hangs up on them** [obs] (2026-12-24, firewall flows of seven
   thermostats and a packet capture of one). On an affected thermostat, the login to the grid completes
-  (handshake, then an exchange of messages), then the server closes the TCP connection 4.0–4.6 s after
-  it starts. The thermostat tries again, every ~7.6 s, for hours. Relay tunnels are not affected, so
+  (handshake, then an exchange of messages), and 4.0–4.6 s later the server closes the TCP connection.
+  The thermostat tries again, every ~7.6 s, for hours. Relay tunnels are not affected, so
   clients keep working. After about 10 h of this the thermostat restarts, probably a firmware watchdog;
   one whose session holds does not. The reason is unknown, as the messages are encrypted. What is known:
   - it is not one bad server: two thermostats were turned away by all eight, others changed server and
     still failed, and one recovered on the server that had been refusing it;
   - it is not the local network: nothing was blocked, DNS was right, and two thermostats on the same
-    network never fail;
+    network almost never fail;
   - it comes and goes: a session can hold for most of a day, then fail again, without a restart;
   - nothing a client of the thermostat does is known to cause or prevent it.
 - **No local control.** The official library can call a peer on the LAN (`mdg_place_call_local`), but
